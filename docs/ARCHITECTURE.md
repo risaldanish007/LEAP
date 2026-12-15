@@ -1,0 +1,176 @@
+# ARCHITECTURE.md
+
+How LEAP fits together. Game rules and constants are in `GAME_RULES.md`. Hard rules are in `AGENTS.md`.
+
+## 1. Big picture
+
+```
+Browser (React, hosted on Vercel)
+   |-- login ----------------------> Supabase Auth
+   |-- live game (Socket.IO) ------> Node server (hosted on Render)
+                                          |
+                                          '-- saves results --> Supabase database
+```
+
+- The browser logs in through Supabase and receives an access token.
+- The browser connects to the Node server and sends the token. The server verifies it.
+- The Node server runs all games and is the **only** thing that writes XP and match results.
+
+## 2. Hosting and environments
+
+- Development: everything runs locally (`npm run dev`).
+- Deployed demo: client on Vercel (free Hobby plan), server on Render (free tier), Supabase free tier.
+- Render's free tier sleeps after about 15 minutes idle and may restart at any time, which wipes in-memory rooms. Handle with a "Room ended" message and wake the server before demos.
+- Keep a local fallback demo in case hosting fails.
+- Environment variables are documented in `.env.example` files. Service-role keys exist only in the server's environment.
+
+## 3. Match flow
+
+1. Host emits `room:create` with mode, size, and options. Server returns a room code.
+2. Players emit `room:join` with the code. Server broadcasts `room:state` after every change.
+3. Host emits `room:start`. Server checks there are at least 2 players, then sets state to `countdown` and sends `game:countdown` with a server start time.
+4. At the start time, state becomes `playing`. The server runs the game loop and handles `game:*` events.
+5. When the game ends, state becomes `results`. The server ranks players, computes XP, writes it once to the database, and emits `game:end`.
+6. Host or players emit `room:rematch`, returning to `lobby`.
+
+## 4. Game plug-in interface
+
+Every mode is one file in `server/src/games/` implementing:
+
+```ts
+interface Game {
+  start(players: PlayerId[], options: GameOptions): void;   // seed, questions, timer
+  onPlayerEvent(playerId: PlayerId, event: unknown): void;  // already Zod-validated
+  tick(nowMs: number): void;                                // ~100 ms; timers, lockouts, timeouts
+  getView(playerId: PlayerId): GameView;                    // what this player is allowed to see
+  isFinished(): boolean;
+  getResults(): GameResult[];                               // ranking with scores and forfeits
+}
+```
+
+The room manager does not know which game it is running. Adding a mode means adding one file and registering it. `getView` is how we avoid leaking seeds, answers, or alias lists.
+
+## 5. Socket events
+
+Defined once in `shared/events.ts` with Zod schemas. Names below are the contract.
+
+**Client to server**
+
+| Event | Purpose |
+|---|---|
+| `room:create` | Create a room (mode, size, timer) |
+| `room:join` | Join by code |
+| `room:leave` | Leave the room |
+| `room:start` | Host starts the match |
+| `room:rematch` | Return to lobby after results |
+| `game:progress` | Type Battle typing update |
+| `game:answer` | CS Quiz or Math Duel answer |
+| `game:submit` | Code Battle submission (Phase 4) |
+
+**Server to client**
+
+| Event | Purpose |
+|---|---|
+| `room:state` | Full room snapshot (players, host, mode, status, settings). Sent on every change. |
+| `game:countdown` | Server start time for the 3-2-1 |
+| `game:text` | Next chunk of the Type Battle word stream |
+| `game:question` | Current CS Quiz question (no answer) |
+| `game:problem` | Current Math Duel problem (no answer) |
+| `game:progress` | Everyone's progress and the current leader |
+| `game:round` | CS Quiz round result (who scored, answer reveal) |
+| `game:end` | Final results and XP awarded |
+| `error` | Clear message and error code |
+
+Rules for events:
+
+- Send full `room:state` snapshots rather than many small patches. It is simpler and less bug-prone.
+- Validate every incoming payload with Zod. Rate-limit per socket (for example, at most 20 events per second, except `game:progress` which is throttled separately).
+- Identity comes from the verified token, never from the payload.
+
+## 6. Authentication
+
+1. The client signs in with Supabase Auth and obtains an access token.
+2. The client connects with `io(SERVER_URL, { auth: { token } })`.
+3. A Socket.IO middleware on the server verifies the token with Supabase and attaches `userId` to the socket.
+4. Reconnects re-verify the token and rebind the user to their existing room (30-second window).
+
+## 7. Database (Supabase Postgres)
+
+### Phase 1 tables
+
+**profiles**
+
+| Column | Notes |
+|---|---|
+| `id` | uuid, primary key, references `auth.users` |
+| `username` | text, unique, validated |
+| `domain` | text, required, one of the shared domain IDs |
+| `domain_changed_at` | timestamptz, nullable (null until first change) |
+| `xp` | integer, default 0 |
+| `level` | integer, default 1 |
+| `created_at` | timestamptz |
+
+Index on `(domain, xp desc)` and on `xp desc`.
+
+**matches**
+
+| Column | Notes |
+|---|---|
+| `id` | uuid, primary key (also the idempotency key) |
+| `mode` | text |
+| `room_size` | integer |
+| `duration_seconds` | integer, nullable |
+| `ended_at` | timestamptz |
+
+**match_players**
+
+| Column | Notes |
+|---|---|
+| `match_id` | references `matches` |
+| `user_id` | references `profiles` |
+| `score` | integer (correct characters, points, tests passed) |
+| `placement` | integer |
+| `xp_awarded` | integer |
+| `forfeited` | boolean |
+
+Primary key `(match_id, user_id)`, so a result can never be inserted twice.
+
+### Later tables
+
+- `friendships` (Phase 3): `user_id`, `friend_id`, `status` (pending / accepted), `created_at`
+- `badges` and `user_badges` (Phase 3)
+
+### Row Level Security
+
+- Enable RLS on every table.
+- Any logged-in user can **read** `profiles` fields needed for leaderboards (username, domain, xp, level).
+- **No client writes** to `profiles`, `matches`, or `match_players`. Not even their own row.
+- Domain selection and changes go through the Node server, which enforces the 30-day rule using the service-role key.
+- The service-role key is used only on the server.
+
+### Writing results
+
+After a match ends, the server writes `matches`, `match_players`, and the `profiles` XP and level updates in **one transaction**, keyed by the match ID. Apply the daily placement-bonus cap during XP calculation. A retry must not award XP twice.
+
+## 8. Where state lives
+
+| Kept in server memory | Saved to the database |
+|---|---|
+| Live rooms, lobby, timers | Accounts and profiles |
+| Seeds, answers, alias lists, current round | Final match results |
+| In-progress scores and progress | XP and level |
+| Lockouts and freezes | Friendships and badges (later) |
+
+## 9. Client structure
+
+- Pages: Login, Domain onboarding, Home, Lobby, Game, Results, Leaderboard, Profile.
+- One shared socket hook that connects after login and exposes the latest `room:state`.
+- The Game page renders a mode-specific component: `TypeBattleView`, `CsQuizView` (later `MathDuelView`, `CodeBattleView`).
+- A reusable `LeaderBar` component is shared by Type Battle and Math Duel.
+- Desktop-first layout.
+
+## 10. Testing
+
+- Vitest unit tests for: XP calculation, level formula, answer normalization and alias matching, Type Battle scoring and speed cap, tie-breaking.
+- Manual test for every slice: two browser tabs, two accounts.
+- Later (optional): a script that simulates several players to catch real-time bugs.
