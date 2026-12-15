@@ -1,0 +1,25 @@
+{
+  "name": "leap",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "client",
+    "server",
+    "shared"
+  ],
+  "scripts": {
+    "dev": "npm run build --workspace @leap/shared && npm run build --workspace @leap/server && concurrently -n client,server -c cyan,green \"npm run dev --workspace @leap/client\" \"npm run dev --workspace @leap/server\"",
+    "build": "npm run build --workspace @leap/shared && npm run build --workspace @leap/client && npm run build --workspace @leap/server",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint client server shared eslint.config.mjs && prettier --check package.json client server shared",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "eslint": "^9.17.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.19.1",
+    "vitest": "^4.1.12"
+  }
+}
