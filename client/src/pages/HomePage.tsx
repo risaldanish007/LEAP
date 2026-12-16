@@ -2,6 +2,7 @@ import { DOMAINS } from "@leap/shared";
 import { Hero } from "../components/Hero.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { HeroActions } from "../components/HeroActions.js";
+import { Link } from "react-router-dom";
 
 const gameModes = ["Type Battle", "CS Quiz", "Math Duel", "Code Battle"];
 
@@ -41,6 +42,20 @@ export function HomePage() {
               <Stat label="Domain" value={domain?.name ?? profile.domain} />
               <Stat label="Level" value={String(profile.level)} />
               <Stat label="XP" value={profile.xp.toLocaleString()} />
+            </div>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <Link
+                className="rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200"
+                to="/rooms/create"
+              >
+                Create room
+              </Link>
+              <Link
+                className="rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 font-semibold text-white transition hover:border-slate-500"
+                to="/rooms/join"
+              >
+                Join with code
+              </Link>
             </div>
           </section>
 

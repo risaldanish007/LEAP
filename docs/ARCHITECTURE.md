@@ -28,9 +28,9 @@ Browser (React, hosted on Vercel)
 
 1. Host emits `room:create` with mode, size, and options. Server returns a room code.
 2. Players emit `room:join` with the code. Server broadcasts `room:state` after every change.
-3. Host emits `room:start`. Server checks there are at least 2 players, then sets state to `countdown` and sends `game:countdown` with a server start time.
-4. At the start time, state becomes `playing`. The server runs the game loop and handles `game:*` events.
-5. When the game ends, state becomes `results`. The server ranks players, computes XP, writes it once to the database, and emits `game:end`.
+3. Host emits `room:start`. The server checks there are at least 2 players. Until a game mode is implemented, the room briefly enters `countdown`, returns to `lobby`, and sends the informational error `GAMES_NOT_BUILT_YET`.
+4. Once a game mode is implemented, the server will send `game:countdown` with a server start time, then run the game loop and handle its `game:*` events.
+5. Once a game ends, the server will rank players, compute XP, write it once to the database, and emit `game:end`.
 6. Host or players emit `room:rematch`, returning to `lobby`.
 
 ## 4. Game plug-in interface
@@ -39,12 +39,12 @@ Every mode is one file in `server/src/games/` implementing:
 
 ```ts
 interface Game {
-  start(players: PlayerId[], options: GameOptions): void;   // seed, questions, timer
-  onPlayerEvent(playerId: PlayerId, event: unknown): void;  // already Zod-validated
-  tick(nowMs: number): void;                                // ~100 ms; timers, lockouts, timeouts
-  getView(playerId: PlayerId): GameView;                    // what this player is allowed to see
+  start(players: PlayerId[], options: GameOptions): void; // seed, questions, timer
+  onPlayerEvent(playerId: PlayerId, event: unknown): void; // already Zod-validated
+  tick(nowMs: number): void; // ~100 ms; timers, lockouts, timeouts
+  getView(playerId: PlayerId): GameView; // what this player is allowed to see
   isFinished(): boolean;
-  getResults(): GameResult[];                               // ranking with scores and forfeits
+  getResults(): GameResult[]; // ranking with scores and forfeits
 }
 ```
 
@@ -52,34 +52,34 @@ The room manager does not know which game it is running. Adding a mode means add
 
 ## 5. Socket events
 
-Defined once in `shared/events.ts` with Zod schemas. Names below are the contract.
+Defined once in `shared/events.ts` with Zod schemas. The current rooms slice implements the `room:*` events, `room:state`, and `error`. Game event rows below describe the later game implementations and are not emitted yet.
 
 **Client to server**
 
-| Event | Purpose |
-|---|---|
-| `room:create` | Create a room (mode, size, timer) |
-| `room:join` | Join by code |
-| `room:leave` | Leave the room |
-| `room:start` | Host starts the match |
-| `room:rematch` | Return to lobby after results |
-| `game:progress` | Type Battle typing update |
-| `game:answer` | CS Quiz or Math Duel answer |
-| `game:submit` | Code Battle submission (Phase 4) |
+| Event           | Purpose                           |
+| --------------- | --------------------------------- |
+| `room:create`   | Create a room (mode, size, timer) |
+| `room:join`     | Join by code                      |
+| `room:leave`    | Leave the room                    |
+| `room:start`    | Host starts the match             |
+| `room:rematch`  | Return to lobby after results     |
+| `game:progress` | Type Battle typing update         |
+| `game:answer`   | CS Quiz or Math Duel answer       |
+| `game:submit`   | Code Battle submission (Phase 4)  |
 
 **Server to client**
 
-| Event | Purpose |
-|---|---|
-| `room:state` | Full room snapshot (players, host, mode, status, settings). Sent on every change. |
-| `game:countdown` | Server start time for the 3-2-1 |
-| `game:text` | Next chunk of the Type Battle word stream |
-| `game:question` | Current CS Quiz question (no answer) |
-| `game:problem` | Current Math Duel problem (no answer) |
-| `game:progress` | Everyone's progress and the current leader |
-| `game:round` | CS Quiz round result (who scored, answer reveal) |
-| `game:end` | Final results and XP awarded |
-| `error` | Clear message and error code |
+| Event            | Purpose                                                                           |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `room:state`     | Full room snapshot (players, host, mode, status, settings). Sent on every change. |
+| `game:countdown` | Server start time for the 3-2-1                                                   |
+| `game:text`      | Next chunk of the Type Battle word stream                                         |
+| `game:question`  | Current CS Quiz question (no answer)                                              |
+| `game:problem`   | Current Math Duel problem (no answer)                                             |
+| `game:progress`  | Everyone's progress and the current leader                                        |
+| `game:round`     | CS Quiz round result (who scored, answer reveal)                                  |
+| `game:end`       | Final results and XP awarded                                                      |
+| `error`          | Clear message and error code                                                      |
 
 Rules for events:
 
@@ -91,8 +91,8 @@ Rules for events:
 
 1. The client signs in with Supabase Auth and obtains an access token.
 2. The client connects with `io(SERVER_URL, { auth: { token } })`.
-3. A Socket.IO middleware on the server verifies the token with Supabase and attaches `userId` to the socket.
-4. Reconnects re-verify the token and rebind the user to their existing room (30-second window).
+3. A Socket.IO middleware on the server verifies the token with Supabase, loads the player's profile, and attaches `userId` and profile details to the socket.
+4. Reconnects re-verify the token and rebind the user to their existing room during the 30-second grace window.
 
 ## 7. Database (Supabase Postgres)
 
@@ -100,38 +100,38 @@ Rules for events:
 
 **profiles**
 
-| Column | Notes |
-|---|---|
-| `id` | uuid, primary key, references `auth.users` |
-| `username` | text, unique, validated |
-| `domain` | text, required, one of the shared domain IDs |
+| Column              | Notes                                           |
+| ------------------- | ----------------------------------------------- |
+| `id`                | uuid, primary key, references `auth.users`      |
+| `username`          | text, unique, validated                         |
+| `domain`            | text, required, one of the shared domain IDs    |
 | `domain_changed_at` | timestamptz, nullable (null until first change) |
-| `xp` | integer, default 0 |
-| `level` | integer, default 1 |
-| `created_at` | timestamptz |
+| `xp`                | integer, default 0                              |
+| `level`             | integer, default 1                              |
+| `created_at`        | timestamptz                                     |
 
 Index on `(domain, xp desc)` and on `xp desc`.
 
 **matches**
 
-| Column | Notes |
-|---|---|
-| `id` | uuid, primary key (also the idempotency key) |
-| `mode` | text |
-| `room_size` | integer |
-| `duration_seconds` | integer, nullable |
-| `ended_at` | timestamptz |
+| Column             | Notes                                        |
+| ------------------ | -------------------------------------------- |
+| `id`               | uuid, primary key (also the idempotency key) |
+| `mode`             | text                                         |
+| `room_size`        | integer                                      |
+| `duration_seconds` | integer, nullable                            |
+| `ended_at`         | timestamptz                                  |
 
 **match_players**
 
-| Column | Notes |
-|---|---|
-| `match_id` | references `matches` |
-| `user_id` | references `profiles` |
-| `score` | integer (correct characters, points, tests passed) |
-| `placement` | integer |
-| `xp_awarded` | integer |
-| `forfeited` | boolean |
+| Column       | Notes                                              |
+| ------------ | -------------------------------------------------- |
+| `match_id`   | references `matches`                               |
+| `user_id`    | references `profiles`                              |
+| `score`      | integer (correct characters, points, tests passed) |
+| `placement`  | integer                                            |
+| `xp_awarded` | integer                                            |
+| `forfeited`  | boolean                                            |
 
 Primary key `(match_id, user_id)`, so a result can never be inserted twice.
 
@@ -154,12 +154,12 @@ After a match ends, the server writes `matches`, `match_players`, and the `profi
 
 ## 8. Where state lives
 
-| Kept in server memory | Saved to the database |
-|---|---|
-| Live rooms, lobby, timers | Accounts and profiles |
-| Seeds, answers, alias lists, current round | Final match results |
-| In-progress scores and progress | XP and level |
-| Lockouts and freezes | Friendships and badges (later) |
+| Kept in server memory                      | Saved to the database          |
+| ------------------------------------------ | ------------------------------ |
+| Live rooms, lobby, timers                  | Accounts and profiles          |
+| Seeds, answers, alias lists, current round | Final match results            |
+| In-progress scores and progress            | XP and level                   |
+| Lockouts and freezes                       | Friendships and badges (later) |
 
 ## 9. Client structure
 

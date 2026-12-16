@@ -10,11 +10,15 @@ import {
 import { AuthProvider, useAuth } from "./auth/AuthContext.js";
 import { AppLayout } from "./components/AppLayout.js";
 import { HomePage } from "./pages/HomePage.js";
+import { CreateRoomPage } from "./pages/CreateRoomPage.js";
+import { JoinRoomPage } from "./pages/JoinRoomPage.js";
 import { LeaderboardPage } from "./pages/LeaderboardPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { OnboardingPage } from "./pages/OnboardingPage.js";
 import { ProfilePage } from "./pages/ProfilePage.js";
+import { LobbyPage } from "./pages/LobbyPage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
+import { SocketProvider } from "./socket/SocketProvider.js";
 import "./style.css";
 
 function LoadingScreen() {
@@ -63,21 +67,26 @@ function GuestOnly() {
 function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<GuestOnly />} />
-          <Route path="/onboarding" element={<RequireOnboarding />} />
-          <Route element={<RequireProfile />}>
-            <Route element={<AppLayout />}>
-              <Route index element={<HomePage />} />
-              <Route path="profile" element={<ProfilePage />} />
-              <Route path="leaderboard" element={<LeaderboardPage />} />
-              <Route path="settings" element={<SettingsPage />} />
+      <SocketProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/login" element={<GuestOnly />} />
+            <Route path="/onboarding" element={<RequireOnboarding />} />
+            <Route element={<RequireProfile />}>
+              <Route element={<AppLayout />}>
+                <Route index element={<HomePage />} />
+                <Route path="profile" element={<ProfilePage />} />
+                <Route path="leaderboard" element={<LeaderboardPage />} />
+                <Route path="settings" element={<SettingsPage />} />
+                <Route path="rooms/create" element={<CreateRoomPage />} />
+                <Route path="rooms/join" element={<JoinRoomPage />} />
+                <Route path="room/:code" element={<LobbyPage />} />
+              </Route>
             </Route>
-          </Route>
-          <Route path="*" element={<Navigate replace to="/" />} />
-        </Routes>
-      </BrowserRouter>
+            <Route path="*" element={<Navigate replace to="/" />} />
+          </Routes>
+        </BrowserRouter>
+      </SocketProvider>
     </AuthProvider>
   );
 }
