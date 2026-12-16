@@ -36,6 +36,7 @@ interface SocketContextValue {
   connected: boolean;
   clearSocketError: () => void;
   clearRoom: () => void;
+  clearGameEnd: () => void;
 }
 
 const SocketContext = createContext<SocketContextValue | null>(null);
@@ -116,6 +117,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         setCountdown(null);
         setGameText(null);
         setGameProgress(null);
+      } else if (
+        nextRoom.status === "countdown" ||
+        nextRoom.status === "playing"
+      ) {
         setGameEnd(null);
       }
     });
@@ -148,6 +153,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
   const clearSocketError = useCallback(() => setSocketError(null), []);
   const clearRoom = useCallback(() => setRoom(null), []);
+  const clearGameEnd = useCallback(() => setGameEnd(null), []);
 
   const value = useMemo(
     () => ({
@@ -162,6 +168,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       connected,
       clearSocketError,
       clearRoom,
+      clearGameEnd,
     }),
     [
       socket,
@@ -175,6 +182,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       connected,
       clearSocketError,
       clearRoom,
+      clearGameEnd,
     ],
   );
 

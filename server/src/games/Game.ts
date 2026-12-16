@@ -34,7 +34,6 @@ export interface Game {
     countdown?: unknown;
     text?: unknown;
     progress?: unknown;
-    end?: unknown;
   };
   isFinished(): boolean;
   getResults(): GameResult[];

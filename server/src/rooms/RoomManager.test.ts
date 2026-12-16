@@ -157,6 +157,39 @@ describe("RoomManager", () => {
     expect(statusChanges).toEqual(["countdown", "playing", "results"]);
   });
 
+  it("allows any player to rematch and makes repeated lobby requests no-ops", () => {
+    vi.useFakeTimers();
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: (events) => new TypeBattleGame(events, 1),
+    });
+    manager.create(roomOptions, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+
+    const initialLobby = manager.getRoom("ABC234");
+    expect(manager.rematch(playerTwo.userId)).toEqual(initialLobby);
+    expect(manager.getRoom("ABC234")).toEqual(initialLobby);
+
+    const notifications: string[] = [];
+    manager.subscribe((code) =>
+      notifications.push(manager.getRoom(code)?.status ?? "closed"),
+    );
+    manager.start(host.userId);
+    vi.advanceTimersByTime(63_100);
+    expect(manager.getRoom("ABC234")?.status).toBe("results");
+
+    const beforeRematchNotifications = notifications.length;
+    const lobbyState = manager.rematch(playerTwo.userId);
+    expect(lobbyState.status).toBe("lobby");
+    expect(lobbyState.hostId).toBe(host.userId);
+    expect(lobbyState.players).toHaveLength(2);
+    expect(notifications).toHaveLength(beforeRematchNotifications + 1);
+
+    expect(manager.rematch(playerTwo.userId)).toEqual(lobbyState);
+    expect(manager.rematch(playerTwo.userId)).toEqual(lobbyState);
+    expect(notifications).toHaveLength(beforeRematchNotifications + 1);
+  });
+
   it("keeps a disconnected seat when the player reconnects within the grace period", () => {
     vi.useFakeTimers();
     const manager = new RoomManager({ generateCode: () => "ABC234" });

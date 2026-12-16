@@ -248,6 +248,7 @@ export class RoomManager {
 
   rematch(userId: string): RoomState {
     const room = this.getRoomForUserOrThrow(userId);
+    if (room.status !== "results") return this.toRoomState(room);
     room.status = "lobby";
     room.game = undefined;
     if (room.gameTimer) clearInterval(room.gameTimer);

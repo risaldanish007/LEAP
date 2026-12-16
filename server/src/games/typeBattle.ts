@@ -112,7 +112,6 @@ export class TypeBattleGame implements Game {
     countdown?: unknown;
     text?: unknown;
     progress?: unknown;
-    end?: unknown;
   } {
     const text = this.sentText.get(playerId);
     const entry = this.progress.get(playerId);
@@ -132,7 +131,6 @@ export class TypeBattleGame implements Game {
         })),
         leaderId: this.getLeaderId(),
       },
-      ...(this.finished ? { end: { results: this.buildResults() } } : {}),
     };
   }
   isFinished(): boolean {

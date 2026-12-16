@@ -176,7 +176,6 @@ export function attachRoomSocketServer(
         if (view?.text) socket.emit(SOCKET_EVENTS.gameText, view.text as never);
         if (view?.progress)
           socket.emit(SOCKET_EVENTS.gameProgress, view.progress as never);
-        if (view?.end) socket.emit(SOCKET_EVENTS.gameEnd, view.end as never);
       } else if (
         typeof socket.handshake.auth.previousRoomCode === "string" &&
         !roomManager.getRoomForUser(identity.userId)

@@ -23,6 +23,7 @@ function TypeBattleView() {
     countdown,
     gameProgress,
     gameEnd,
+    clearGameEnd,
   } = useSocket();
   const [now, setNow] = useState(Date.now());
   const [typed, setTyped] = useState(0);
@@ -50,9 +51,24 @@ function TypeBattleView() {
   }, [countdown]);
 
   useEffect(() => {
-    if (activeRoom?.status === "lobby")
+    if (activeRoom?.status === "lobby" && !gameEnd)
       navigate(`/room/${activeRoom.code}`, { replace: true });
-  }, [activeRoom?.status, activeRoom?.code, navigate]);
+  }, [activeRoom?.status, activeRoom?.code, gameEnd, navigate]);
+
+  const requestedResultsReset = useRef(false);
+  useEffect(() => {
+    if (activeRoom?.status !== "results") {
+      requestedResultsReset.current = false;
+      return;
+    }
+    if (!gameEnd && socket && !requestedResultsReset.current) {
+      const timeout = window.setTimeout(() => {
+        requestedResultsReset.current = true;
+        socket.emit(SOCKET_EVENTS.roomRematch, {});
+      }, 250);
+      return () => window.clearTimeout(timeout);
+    }
+  }, [activeRoom?.status, gameEnd, socket]);
 
   useEffect(() => {
     if (gameProgress && session?.user.id) {
@@ -142,9 +158,34 @@ function TypeBattleView() {
         message={connectionError ?? "Connecting to the room…"}
       />
     );
-  if (activeRoom.status === "results" || gameEnd) {
+  if (
+    gameEnd &&
+    activeRoom.status !== "countdown" &&
+    activeRoom.status !== "playing"
+  ) {
     const results = gameEnd?.results ?? [];
-    return <Results code={activeRoom.code} results={results} socket={socket} />;
+    return (
+      <Results
+        code={activeRoom.code}
+        results={results}
+        onBackToLobby={() => {
+          requestedResultsReset.current = true;
+          socket?.emit(SOCKET_EVENTS.roomRematch, {});
+          clearGameEnd();
+        }}
+      />
+    );
+  }
+  if (activeRoom.status === "results") {
+    return (
+      <GameMessage
+        title="Returning to lobby"
+        message="This page was refreshed after the match ended."
+      />
+    );
+  }
+  if (activeRoom.status === "lobby") {
+    return null;
   }
 
   return (
@@ -261,7 +302,7 @@ function TypeBattleView() {
 function Results({
   code,
   results,
-  socket,
+  onBackToLobby,
 }: {
   code: string;
   results: Array<{
@@ -272,7 +313,7 @@ function Results({
     placement: number;
     forfeited: boolean;
   }>;
-  socket: ReturnType<typeof useSocket>["socket"];
+  onBackToLobby: () => void;
 }) {
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-5 pb-12 pt-24 sm:px-10">
@@ -298,7 +339,7 @@ function Results({
       </ol>
       <button
         className="mt-7 rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200"
-        onClick={() => socket?.emit(SOCKET_EVENTS.roomRematch, {})}
+        onClick={onBackToLobby}
         type="button"
       >
         Back to lobby
