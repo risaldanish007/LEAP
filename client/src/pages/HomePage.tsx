@@ -1,0 +1,90 @@
+import { DOMAINS } from "@leap/shared";
+import { Hero } from "../components/Hero.js";
+import { useAuth } from "../auth/AuthContext.js";
+
+const gameModes = ["Type Battle", "CS Quiz", "Math Duel", "Code Battle"];
+
+export function getPlayerTitle(level: number): string {
+  if (level >= 20) return "Legend";
+  if (level >= 10) return "Veteran";
+  if (level >= 5) return "Challenger";
+  return "Rookie";
+}
+
+export function HomePage() {
+  const { profile } = useAuth();
+  if (!profile) return null;
+  const domain = DOMAINS.find((item) => item.id === profile.domain);
+
+  return (
+    <div className="relative isolate bg-slate-950">
+      <Hero />
+      <main className="relative z-10 -mt-px rounded-t-[2rem] bg-slate-950 px-5 pb-16 pt-10 shadow-[0_-20px_70px_rgba(0,0,0,0.35)] sm:rounded-t-[3rem] sm:px-10 sm:pt-14">
+        <div className="mx-auto max-w-6xl">
+          <section aria-labelledby="welcome-heading">
+            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
+              Player home
+            </p>
+            <h2
+              className="mt-3 text-3xl font-bold text-white sm:text-4xl"
+              id="welcome-heading"
+            >
+              Welcome, {profile.username}
+            </h2>
+            <p className="mt-2 text-slate-400">
+              Your profile is ready. More arena features will appear here.
+            </p>
+            <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Stat label="Title" value={getPlayerTitle(profile.level)} />
+              <Stat label="Domain" value={domain?.name ?? profile.domain} />
+              <Stat label="Level" value={String(profile.level)} />
+              <Stat label="XP" value={profile.xp.toLocaleString()} />
+            </div>
+          </section>
+
+          <section aria-labelledby="modes-heading" className="mt-14 sm:mt-20">
+            <div className="mb-5">
+              <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
+                Choose your mode
+              </p>
+              <h2
+                className="mt-2 text-2xl font-bold text-white"
+                id="modes-heading"
+              >
+                The arena
+              </h2>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {gameModes.map((mode) => (
+                <button
+                  className="flex min-h-36 cursor-not-allowed flex-col items-start justify-between rounded-2xl border border-slate-800 bg-slate-900 p-5 text-left opacity-70"
+                  disabled
+                  key={mode}
+                  type="button"
+                >
+                  <span className="text-lg font-semibold text-white">
+                    {mode}
+                  </span>
+                  <span className="rounded-full border border-slate-700 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Coming soon
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
+      <p className="text-sm text-slate-400">{label}</p>
+      <p className="mt-2 break-words text-lg font-bold text-white sm:text-xl">
+        {value}
+      </p>
+    </div>
+  );
+}

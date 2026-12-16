@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "npm run build --workspace @leap/shared && npm run build --workspace @leap/server && concurrently -n client,server -c cyan,green \"npm run dev --workspace @leap/client\" \"npm run dev --workspace @leap/server\"",
     "build": "npm run build --workspace @leap/shared && npm run build --workspace @leap/client && npm run build --workspace @leap/server",
-    "test": "vitest run --passWithNoTests",
+    "test": "npm run build --workspace @leap/shared && vitest run --passWithNoTests",
     "lint": "eslint client server shared eslint.config.mjs && prettier --check package.json client server shared",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },

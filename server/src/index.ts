@@ -2,14 +2,41 @@ import { createServer } from "node:http";
 import express from "express";
 import { Server } from "socket.io";
 import { createGreeting } from "@leap/shared";
+import { createRateLimiter } from "./lib/rateLimit.js";
+import { profileRouter } from "./routes/profile.js";
 
 const app = express();
 const httpServer = createServer(app);
+const clientOrigin = process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
 const socketServer = new Server(httpServer, {
-  cors: { origin: "http://localhost:5173" },
+  cors: { origin: clientOrigin },
 });
 
 const port = Number(process.env.PORT ?? 3000);
+
+app.use((request, response, next) => {
+  const origin = request.header("origin");
+  if (origin === clientOrigin) {
+    response.setHeader("Access-Control-Allow-Origin", clientOrigin);
+    response.setHeader("Vary", "Origin");
+    response.setHeader(
+      "Access-Control-Allow-Headers",
+      "Authorization, Content-Type",
+    );
+    response.setHeader(
+      "Access-Control-Allow-Methods",
+      "GET, POST, PATCH, OPTIONS",
+    );
+  }
+  if (request.method === "OPTIONS") {
+    response.sendStatus(origin === clientOrigin ? 204 : 403);
+    return;
+  }
+  next();
+});
+
+app.use(express.json());
+app.use("/api", createRateLimiter(), profileRouter);
 
 app.get("/health", (_request, response) => {
   response.type("text/plain").send(createGreeting("Server"));
