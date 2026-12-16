@@ -13,6 +13,10 @@ import {
   SOCKET_EVENTS,
   type ClientToServerEvents,
   type RoomState,
+  type GameCountdown,
+  type GameEnd,
+  type GameProgress,
+  type GameText,
   type ServerToClientEvents,
   type SocketError,
 } from "@leap/shared";
@@ -23,6 +27,10 @@ type LeapSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 interface SocketContextValue {
   socket: LeapSocket | null;
   room: RoomState | null;
+  countdown: GameCountdown | null;
+  gameText: GameText | null;
+  gameProgress: GameProgress | null;
+  gameEnd: GameEnd | null;
   socketError: SocketError | null;
   connectionError: string | null;
   connected: boolean;
@@ -39,6 +47,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const hasProfile = Boolean(profile);
   const [socket, setSocket] = useState<LeapSocket | null>(null);
   const [room, setRoom] = useState<RoomState | null>(null);
+  const [countdown, setCountdown] = useState<GameCountdown | null>(null);
+  const [gameText, setGameText] = useState<GameText | null>(null);
+  const [gameProgress, setGameProgress] = useState<GameProgress | null>(null);
+  const [gameEnd, setGameEnd] = useState<GameEnd | null>(null);
   const [socketError, setSocketError] = useState<SocketError | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
@@ -59,6 +71,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     if (!accessToken || !hasProfile) {
       setSocket(null);
       setRoom(null);
+      setCountdown(null);
+      setGameText(null);
+      setGameProgress(null);
+      setGameEnd(null);
       setSocketError(null);
       setConnectionError(null);
       setConnected(false);
@@ -96,7 +112,27 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     nextSocket.on(SOCKET_EVENTS.roomState, (nextRoom) => {
       setRoom(nextRoom);
       setSocketError(null);
+      if (nextRoom.status === "lobby") {
+        setCountdown(null);
+        setGameText(null);
+        setGameProgress(null);
+        setGameEnd(null);
+      }
     });
+    nextSocket.on(SOCKET_EVENTS.gameCountdown, setCountdown);
+    nextSocket.on(SOCKET_EVENTS.gameText, (chunk) => {
+      setGameText((previous) => {
+        if (!previous || chunk.startIndex === 0) return chunk;
+        if (chunk.startIndex < previous.startIndex + previous.text.length)
+          return previous;
+        return {
+          startIndex: previous.startIndex,
+          text: previous.text + chunk.text,
+        };
+      });
+    });
+    nextSocket.on(SOCKET_EVENTS.gameProgress, setGameProgress);
+    nextSocket.on(SOCKET_EVENTS.gameEnd, setGameEnd);
     nextSocket.on(SOCKET_EVENTS.error, (error) => {
       setSocketError(error);
       if (error.code === "ROOM_ENDED") setRoom(null);
@@ -117,6 +153,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     () => ({
       socket,
       room,
+      countdown,
+      gameText,
+      gameProgress,
+      gameEnd,
       socketError,
       connectionError,
       connected,
@@ -126,6 +166,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     [
       socket,
       room,
+      countdown,
+      gameText,
+      gameProgress,
+      gameEnd,
       socketError,
       connectionError,
       connected,

@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import {
   LOBBY_IDLE_MINUTES,
+  GAME_COUNTDOWN_SECONDS,
   MIN_PLAYERS_TO_START,
   RECONNECT_GRACE_SECONDS,
   ROOM_CODE_ALPHABET,
@@ -11,6 +12,7 @@ import {
   type RoomState,
   type SocketErrorCode,
 } from "@leap/shared";
+import type { Game, GameEvents, GameFactory } from "../games/Game.js";
 
 export interface RoomIdentity {
   userId: string;
@@ -34,12 +36,30 @@ interface ManagedRoom {
   status: RoomState["status"];
   players: RoomMember[];
   lastActivityAt: number;
+  game?: Game;
+  gameTimer?: ReturnType<typeof setInterval>;
 }
 
 interface RoomManagerOptions {
   generateCode?: () => string;
   now?: () => number;
+  gameFactory?: GameFactory;
 }
+
+export type RoomGameEvent =
+  | {
+      type: "room";
+      code: string;
+      event: "game:countdown" | "game:progress" | "game:end";
+      payload: unknown;
+    }
+  | {
+      type: "player";
+      code: string;
+      userId: string;
+      event: "game:text";
+      payload: unknown;
+    };
 
 export class RoomManagerError extends Error {
   constructor(
@@ -57,10 +77,22 @@ export class RoomManager {
   private readonly listeners = new Set<(code: string) => void>();
   private readonly generateCode: () => string;
   private readonly now: () => number;
+  private readonly gameFactory: GameFactory;
+  private readonly gameListeners = new Set<(event: RoomGameEvent) => void>();
 
   constructor(options: RoomManagerOptions = {}) {
     this.generateCode = options.generateCode ?? createRandomRoomCode;
     this.now = options.now ?? Date.now;
+    this.gameFactory =
+      options.gameFactory ??
+      (() => {
+        throw new Error("No game factory has been registered.");
+      });
+  }
+
+  subscribeGame(listener: (event: RoomGameEvent) => void): () => void {
+    this.gameListeners.add(listener);
+    return () => this.gameListeners.delete(listener);
   }
 
   subscribe(listener: (code: string) => void): () => void {
@@ -138,6 +170,8 @@ export class RoomManager {
       throw new RoomManagerError("NOT_IN_ROOM", "You are not in this room.");
     }
 
+    if (room.status === "countdown" || room.status === "playing")
+      room.game?.forfeit(userId);
     this.removeMember(room, member);
     if (room.players.length === 0) {
       this.closeRoom(room);
@@ -153,7 +187,7 @@ export class RoomManager {
     return this.toRoomState(room);
   }
 
-  start(userId: string): { state: RoomState; notice: string } {
+  start(userId: string): RoomState {
     const room = this.getRoomForUserOrThrow(userId);
     this.requireHost(room, userId);
     if (room.players.length < MIN_PLAYERS_TO_START) {
@@ -165,19 +199,59 @@ export class RoomManager {
 
     room.status = "countdown";
     this.notify(room.code);
-    // TODO: Create and start the selected game here once game modes are implemented.
-    room.status = "lobby";
-    room.lastActivityAt = this.now();
-    this.notify(room.code);
-    return {
-      state: this.toRoomState(room),
-      notice: "Games are not built yet.",
+    const events: GameEvents = {
+      room: (event, payload) =>
+        this.emitGame({ type: "room", code: room.code, event, payload }),
+      player: (targetUserId, event, payload) =>
+        this.emitGame({
+          type: "player",
+          code: room.code,
+          userId: targetUserId,
+          event,
+          payload,
+        }),
+      status: (status) => {
+        room.status = status;
+        this.notify(room.code);
+      },
     };
+    // TODO: Register future game modes through the same mode-agnostic Game port.
+    room.game = this.gameFactory(events);
+    const startsAt = this.now() + GAME_COUNTDOWN_SECONDS * 1000;
+    room.game.start(
+      room.players.map(({ userId, username, level, domain }) => ({
+        userId,
+        username,
+        level,
+        domain,
+      })),
+      { timerSeconds: room.timerSeconds },
+      startsAt,
+    );
+    room.gameTimer = setInterval(() => {
+      if (!room.game) return;
+      room.game.tick(this.now());
+      if (room.game.isFinished() && room.gameTimer) {
+        clearInterval(room.gameTimer);
+        room.gameTimer = undefined;
+      }
+    }, 100);
+    room.gameTimer.unref?.();
+    return this.toRoomState(room);
+  }
+
+  gameProgress(userId: string, payload: unknown): void {
+    const room = this.getRoomForUserOrThrow(userId);
+    if (room.status !== "playing" || !room.game) return;
+    room.game.onPlayerEvent(userId, payload);
   }
 
   rematch(userId: string): RoomState {
     const room = this.getRoomForUserOrThrow(userId);
     room.status = "lobby";
+    room.game = undefined;
+    if (room.gameTimer) clearInterval(room.gameTimer);
+    room.gameTimer = undefined;
     room.lastActivityAt = this.now();
     this.notify(room.code);
     return this.toRoomState(room);
@@ -205,6 +279,7 @@ export class RoomManager {
       }
 
       this.removeMember(currentRoom, currentMember);
+      currentRoom.game?.forfeit(userId);
       if (currentRoom.players.length === 0) {
         this.closeRoom(currentRoom);
       } else if (currentRoom.hostId === userId) {
@@ -244,6 +319,11 @@ export class RoomManager {
     room.lastActivityAt = this.now();
     this.notify(room.code);
     return this.toRoomState(room);
+  }
+
+  getGameView(userId: string): ReturnType<Game["getView"]> | null {
+    const room = this.getManagedRoomForUser(userId);
+    return room?.game?.getView(userId) ?? null;
   }
 
   getRoom(codeInput: string): RoomState | null {
@@ -351,6 +431,7 @@ export class RoomManager {
   }
 
   private closeRoom(room: ManagedRoom): void {
+    if (room.gameTimer) clearInterval(room.gameTimer);
     for (const member of room.players) {
       if (member.disconnectTimer) clearTimeout(member.disconnectTimer);
       this.userRooms.delete(member.userId);
@@ -379,6 +460,10 @@ export class RoomManager {
 
   private notify(code: string): void {
     for (const listener of this.listeners) listener(code);
+  }
+
+  private emitGame(event: RoomGameEvent): void {
+    for (const listener of this.gameListeners) listener(event);
   }
 }
 

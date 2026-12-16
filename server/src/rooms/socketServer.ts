@@ -8,6 +8,7 @@ import {
   roomLeaveSchema,
   roomRematchSchema,
   roomStartSchema,
+  gameProgressRequestSchema,
   type ClientToServerEvents,
   type ServerToClientEvents,
   type SocketErrorCode,
@@ -131,6 +132,22 @@ export function attachRoomSocketServer(
     io.in(code).socketsLeave(code);
   });
 
+  roomManager.subscribeGame((event) => {
+    if (event.type === "room") {
+      if (event.event === SOCKET_EVENTS.gameCountdown)
+        io.to(event.code).emit(event.event, event.payload as never);
+      else if (event.event === SOCKET_EVENTS.gameProgress)
+        io.to(event.code).emit(event.event, event.payload as never);
+      else io.to(event.code).emit(event.event, event.payload as never);
+      return;
+    }
+    for (const connectedSocket of io.sockets.sockets.values()) {
+      if (connectedSocket.data.userId === event.userId) {
+        connectedSocket.emit(event.event, event.payload as never);
+      }
+    }
+  });
+
   const idleCleanupTimer = setInterval(() => {
     roomManager.cleanupIdleRooms();
   }, 60_000);
@@ -153,6 +170,13 @@ export function attachRoomSocketServer(
         socket.data.roomCode = reconnectedRoom.code;
         void socket.join(reconnectedRoom.code);
         socket.emit(SOCKET_EVENTS.roomState, reconnectedRoom);
+        const view = roomManager.getGameView(identity.userId);
+        if (view?.countdown)
+          socket.emit(SOCKET_EVENTS.gameCountdown, view.countdown as never);
+        if (view?.text) socket.emit(SOCKET_EVENTS.gameText, view.text as never);
+        if (view?.progress)
+          socket.emit(SOCKET_EVENTS.gameProgress, view.progress as never);
+        if (view?.end) socket.emit(SOCKET_EVENTS.gameEnd, view.end as never);
       } else if (
         typeof socket.handshake.auth.previousRoomCode === "string" &&
         !roomManager.getRoomForUser(identity.userId)
@@ -217,12 +241,22 @@ export function attachRoomSocketServer(
       const parsed = parseIncoming(socket, rateLimit, roomStartSchema, payload);
       if (!parsed) return;
       runRoomAction(socket, () => {
-        const result = roomManager.start(identity.userId);
-        socket.emit(SOCKET_EVENTS.error, {
-          code: "GAMES_NOT_BUILT_YET",
-          message: result.notice,
-        });
+        roomManager.start(identity.userId);
       });
+    });
+
+    socket.on(SOCKET_EVENTS.gameProgress, (payload) => {
+      const parsed = parseIncoming(
+        socket,
+        rateLimit,
+        gameProgressRequestSchema,
+        payload,
+        10,
+      );
+      if (!parsed) return;
+      runRoomAction(socket, () =>
+        roomManager.gameProgress(identity.userId, parsed),
+      );
     });
 
     socket.on(SOCKET_EVENTS.roomRematch, (payload) => {
@@ -261,13 +295,14 @@ function parseIncoming<T>(
   state: RateLimitState,
   schema: SafeSchema<T>,
   payload: unknown,
+  maxEvents = 20,
 ): T | undefined {
   const now = Date.now();
   if (now - state.windowStartedAt >= 1000) {
     state.windowStartedAt = now;
     state.eventCount = 0;
   }
-  if (state.eventCount >= 20) {
+  if (state.eventCount >= maxEvents) {
     socket.emit(SOCKET_EVENTS.error, {
       code: "RATE_LIMITED",
       message: "Too many room actions. Please wait a moment.",

@@ -18,6 +18,7 @@ import { OnboardingPage } from "./pages/OnboardingPage.js";
 import { ProfilePage } from "./pages/ProfilePage.js";
 import { LobbyPage } from "./pages/LobbyPage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
+import { GamePage } from "./pages/GamePage.js";
 import { SocketProvider } from "./socket/SocketProvider.js";
 import "./style.css";
 
@@ -81,6 +82,7 @@ function App() {
                 <Route path="rooms/create" element={<CreateRoomPage />} />
                 <Route path="rooms/join" element={<JoinRoomPage />} />
                 <Route path="room/:code" element={<LobbyPage />} />
+                <Route path="room/:code/game" element={<GamePage />} />
               </Route>
             </Route>
             <Route path="*" element={<Navigate replace to="/" />} />

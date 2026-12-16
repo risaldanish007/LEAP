@@ -28,9 +28,9 @@ Browser (React, hosted on Vercel)
 
 1. Host emits `room:create` with mode, size, and options. Server returns a room code.
 2. Players emit `room:join` with the code. Server broadcasts `room:state` after every change.
-3. Host emits `room:start`. The server checks there are at least 2 players. Until a game mode is implemented, the room briefly enters `countdown`, returns to `lobby`, and sends the informational error `GAMES_NOT_BUILT_YET`.
-4. Once a game mode is implemented, the server will send `game:countdown` with a server start time, then run the game loop and handle its `game:*` events.
-5. Once a game ends, the server will rank players, compute XP, write it once to the database, and emit `game:end`.
+3. Host emits `room:start`. The server checks there are at least 2 players, moves the room to `countdown`, and sends `game:countdown` with the server start time.
+4. The room manager runs the registered mode through the generic `Game` interface. Type Battle sends a private seeded word stream to each player and handles validated progress updates.
+5. At the selected duration, or when only one player remains after forfeits, Type Battle ranks the players and emits `game:end`. This slice keeps results in memory and does not write XP or match rows.
 6. Host or players emit `room:rematch`, returning to `lobby`.
 
 ## 4. Game plug-in interface
@@ -45,14 +45,15 @@ interface Game {
   getView(playerId: PlayerId): GameView; // what this player is allowed to see
   isFinished(): boolean;
   getResults(): GameResult[]; // ranking with scores and forfeits
+  forfeit(playerId: PlayerId): void; // disconnect grace expiry or explicit leave
 }
 ```
 
-The room manager does not know which game it is running. Adding a mode means adding one file and registering it. `getView` is how we avoid leaking seeds, answers, or alias lists.
+The room manager receives a registered `Game` factory and does not import or branch on a mode implementation. Adding a mode means adding one file and registering it. `getView` is how we avoid leaking seeds, answers, or alias lists.
 
 ## 5. Socket events
 
-Defined once in `shared/events.ts` with Zod schemas. The current rooms slice implements the `room:*` events, `room:state`, and `error`. Game event rows below describe the later game implementations and are not emitted yet.
+Defined once in `shared/events.ts` with Zod schemas. The current implementation supports the room events and Type Battle's `game:progress`, `game:countdown`, `game:text`, `game:end`, plus `room:state` and `error`.
 
 **Client to server**
 
@@ -78,7 +79,7 @@ Defined once in `shared/events.ts` with Zod schemas. The current rooms slice imp
 | `game:problem`   | Current Math Duel problem (no answer)                                             |
 | `game:progress`  | Everyone's progress and the current leader                                        |
 | `game:round`     | CS Quiz round result (who scored, answer reveal)                                  |
-| `game:end`       | Final results and XP awarded                                                      |
+| `game:end`       | Final Type Battle ranking; XP is not written in the game slice                    |
 | `error`          | Clear message and error code                                                      |
 
 Rules for events:

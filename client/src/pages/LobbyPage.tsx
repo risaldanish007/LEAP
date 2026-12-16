@@ -34,6 +34,12 @@ export function LobbyPage() {
   }, [roomCode, clearSocketError]);
 
   useEffect(() => {
+    if (activeRoom && activeRoom.status !== "lobby") {
+      navigate(`/room/${activeRoom.code}/game`, { replace: true });
+    }
+  }, [activeRoom, navigate]);
+
+  useEffect(() => {
     if (!connected) requestedCode.current = null;
   }, [connected]);
 

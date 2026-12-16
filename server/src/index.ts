@@ -4,12 +4,15 @@ import { createGreeting } from "@leap/shared";
 import { createRateLimiter } from "./lib/rateLimit.js";
 import { RoomManager } from "./rooms/RoomManager.js";
 import { attachRoomSocketServer } from "./rooms/socketServer.js";
+import { TypeBattleGame } from "./games/typeBattle.js";
 import { profileRouter } from "./routes/profile.js";
 
 const app = express();
 const httpServer = createServer(app);
 const clientOrigin = process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
-const roomManager = new RoomManager();
+const roomManager = new RoomManager({
+  gameFactory: (events) => new TypeBattleGame(events),
+});
 attachRoomSocketServer(httpServer, clientOrigin, roomManager);
 
 const port = Number(process.env.PORT ?? 3000);

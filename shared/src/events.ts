@@ -15,6 +15,10 @@ export const SOCKET_EVENTS = {
   roomRematch: "room:rematch",
   roomState: "room:state",
   error: "error",
+  gameProgress: "game:progress",
+  gameCountdown: "game:countdown",
+  gameText: "game:text",
+  gameEnd: "game:end",
 } as const;
 
 const roomSizeSchema = z.union([
@@ -50,6 +54,54 @@ export const roomJoinSchema = z
 export const roomLeaveSchema = z.object({}).strict();
 export const roomStartSchema = z.object({}).strict();
 export const roomRematchSchema = z.object({}).strict();
+export const gameProgressRequestSchema = z
+  .object({
+    correctChars: z.number().int().min(0),
+  })
+  .strict();
+export const gameCountdownSchema = z
+  .object({
+    startsAt: z.number().int(),
+    serverNow: z.number().int(),
+    durationSeconds: timerSchema,
+  })
+  .strict();
+export const gameTextSchema = z
+  .object({
+    startIndex: z.number().int().min(0),
+    text: z.string().min(1),
+  })
+  .strict();
+export const gameProgressSchema = z
+  .object({
+    players: z.array(
+      z
+        .object({
+          userId: z.string().uuid(),
+          correctChars: z.number().int().min(0),
+          wpm: z.number().min(0),
+        })
+        .strict(),
+    ),
+    leaderId: z.string().uuid().nullable(),
+  })
+  .strict();
+export const gameEndSchema = z
+  .object({
+    results: z.array(
+      z
+        .object({
+          userId: z.string().uuid(),
+          username: z.string(),
+          correctChars: z.number().int().min(0),
+          wpm: z.number().min(0),
+          placement: z.number().int().min(1),
+          forfeited: z.boolean(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
 
 export const roomPlayerSchema = z.object({
   userId: z.string().uuid(),
@@ -92,6 +144,11 @@ export const socketErrorSchema = z.object({
 
 export type RoomCreatePayload = z.infer<typeof roomCreateSchema>;
 export type RoomJoinPayload = z.infer<typeof roomJoinSchema>;
+export type GameProgressRequest = z.infer<typeof gameProgressRequestSchema>;
+export type GameCountdown = z.infer<typeof gameCountdownSchema>;
+export type GameText = z.infer<typeof gameTextSchema>;
+export type GameProgress = z.infer<typeof gameProgressSchema>;
+export type GameEnd = z.infer<typeof gameEndSchema>;
 export type RoomPlayer = z.infer<typeof roomPlayerSchema>;
 export type RoomState = z.infer<typeof roomStateSchema>;
 export type SocketErrorCode = z.infer<typeof socketErrorCodeSchema>;
@@ -103,9 +160,14 @@ export interface ClientToServerEvents {
   "room:leave": (payload: Record<string, never>) => void;
   "room:start": (payload: Record<string, never>) => void;
   "room:rematch": (payload: Record<string, never>) => void;
+  "game:progress": (payload: GameProgressRequest) => void;
 }
 
 export interface ServerToClientEvents {
   "room:state": (state: RoomState) => void;
   error: (error: SocketError) => void;
+  "game:countdown": (payload: GameCountdown) => void;
+  "game:text": (payload: GameText) => void;
+  "game:progress": (payload: GameProgress) => void;
+  "game:end": (payload: GameEnd) => void;
 }

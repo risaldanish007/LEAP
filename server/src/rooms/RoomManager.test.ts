@@ -9,6 +9,7 @@ import {
   RoomManagerError,
   type RoomIdentity,
 } from "./RoomManager.js";
+import { TypeBattleGame } from "../games/typeBattle.js";
 
 const roomOptions: RoomCreatePayload = {
   mode: "type-battle",
@@ -43,7 +44,10 @@ afterEach(() => {
 
 describe("RoomManager", () => {
   it("creates rooms, joins players, and reopens a slot when a player leaves", () => {
-    const manager = new RoomManager({ generateCode: () => "ABC234" });
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: (events) => new TypeBattleGame(events, 1),
+    });
     const created = manager.create(roomOptions, host, "socket-host");
     expect(created.code).toBe("ABC234");
     expect(created.hostId).toBe(host.userId);
@@ -128,7 +132,11 @@ describe("RoomManager", () => {
   });
 
   it("allows only the host to start and returns the room to the lobby", () => {
-    const manager = new RoomManager({ generateCode: () => "ABC234" });
+    vi.useFakeTimers();
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: (events) => new TypeBattleGame(events, 1),
+    });
     manager.create(roomOptions, host, "socket-host");
     manager.join("ABC234", playerTwo, "socket-two");
     const statusChanges: string[] = [];
@@ -140,9 +148,13 @@ describe("RoomManager", () => {
       "Only the host can start the match.",
     );
     const result = manager.start(host.userId);
-    expect(result.state.status).toBe("lobby");
-    expect(result.notice).toBe("Games are not built yet.");
-    expect(statusChanges).toEqual(["countdown", "lobby"]);
+    expect(result.status).toBe("countdown");
+    expect(statusChanges).toEqual(["countdown"]);
+    vi.advanceTimersByTime(3_100);
+    expect(manager.getRoom("ABC234")?.status).toBe("playing");
+    vi.advanceTimersByTime(60_000);
+    expect(manager.getRoom("ABC234")?.status).toBe("results");
+    expect(statusChanges).toEqual(["countdown", "playing", "results"]);
   });
 
   it("keeps a disconnected seat when the player reconnects within the grace period", () => {
