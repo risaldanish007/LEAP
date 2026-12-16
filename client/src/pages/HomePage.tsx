@@ -1,6 +1,7 @@
 import { DOMAINS } from "@leap/shared";
 import { Hero } from "../components/Hero.js";
 import { useAuth } from "../auth/AuthContext.js";
+import { HeroActions } from "../components/HeroActions.js";
 
 const gameModes = ["Type Battle", "CS Quiz", "Math Duel", "Code Battle"];
 
@@ -18,8 +19,9 @@ export function HomePage() {
 
   return (
     <div className="relative isolate bg-slate-950">
+      <HeroActions />
       <Hero />
-      <main className="relative z-10 -mt-px rounded-t-[2rem] bg-slate-950 px-5 pb-16 pt-10 shadow-[0_-20px_70px_rgba(0,0,0,0.35)] sm:rounded-t-[3rem] sm:px-10 sm:pt-14">
+      <main className="home-main relative z-10 -mt-px rounded-t-[2rem] bg-slate-950 px-5 pb-16 shadow-[0_-20px_70px_rgba(0,0,0,0.35)] sm:rounded-t-[3rem] sm:px-10">
         <div className="mx-auto max-w-6xl">
           <section aria-labelledby="welcome-heading">
             <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
