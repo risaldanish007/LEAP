@@ -9,6 +9,7 @@ import {
   roomRematchSchema,
   roomStartSchema,
   gameProgressRequestSchema,
+  gameAnswerSchema,
   type ClientToServerEvents,
   type ServerToClientEvents,
   type SocketErrorCode,
@@ -134,16 +135,18 @@ export function attachRoomSocketServer(
 
   roomManager.subscribeGame((event) => {
     if (event.type === "room") {
-      if (event.event === SOCKET_EVENTS.gameCountdown)
-        io.to(event.code).emit(event.event, event.payload as never);
-      else if (event.event === SOCKET_EVENTS.gameProgress)
-        io.to(event.code).emit(event.event, event.payload as never);
-      else io.to(event.code).emit(event.event, event.payload as never);
+      (io.to(event.code).emit as (eventName: string, payload: unknown) => void)(
+        event.event,
+        event.payload,
+      );
       return;
     }
     for (const connectedSocket of io.sockets.sockets.values()) {
       if (connectedSocket.data.userId === event.userId) {
-        connectedSocket.emit(event.event, event.payload as never);
+        (connectedSocket.emit as (eventName: string, payload: unknown) => void)(
+          event.event,
+          event.payload,
+        );
       }
     }
   });
@@ -176,6 +179,17 @@ export function attachRoomSocketServer(
         if (view?.text) socket.emit(SOCKET_EVENTS.gameText, view.text as never);
         if (view?.progress)
           socket.emit(SOCKET_EVENTS.gameProgress, view.progress as never);
+        if (view?.question)
+          socket.emit(SOCKET_EVENTS.gameQuestion, view.question as never);
+        if (view?.scores)
+          socket.emit(SOCKET_EVENTS.gameScores, view.scores as never);
+        if (view?.round)
+          socket.emit(SOCKET_EVENTS.gameRound, view.round as never);
+        if (view?.answerResult)
+          socket.emit(
+            SOCKET_EVENTS.gameAnswerResult,
+            view.answerResult as never,
+          );
       } else if (
         typeof socket.handshake.auth.previousRoomCode === "string" &&
         !roomManager.getRoomForUser(identity.userId)
@@ -255,6 +269,19 @@ export function attachRoomSocketServer(
       if (!parsed) return;
       runRoomAction(socket, () =>
         roomManager.gameProgress(identity.userId, parsed),
+      );
+    });
+
+    socket.on(SOCKET_EVENTS.gameAnswer, (payload) => {
+      const parsed = parseIncoming(
+        socket,
+        rateLimit,
+        gameAnswerSchema,
+        payload,
+      );
+      if (!parsed) return;
+      runRoomAction(socket, () =>
+        roomManager.gameAnswer(identity.userId, parsed),
       );
     });
 

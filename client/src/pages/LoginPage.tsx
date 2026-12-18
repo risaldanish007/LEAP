@@ -85,7 +85,7 @@ export function LoginPage() {
             disabled={busy}
             type="submit"
           >
-            {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Sign up"}
+            {busy ? "Please wait..." : mode === "login" ? "Sign in" : "Sign up"}
           </button>
         </form>
         <p className="mt-6 text-center text-sm text-slate-400">

@@ -105,7 +105,7 @@ export function ProfilePage() {
           onClick={() => void saveDomain()}
           type="button"
         >
-          {busy ? "Saving…" : "Save domain"}
+          {busy ? "Saving..." : "Save domain"}
         </button>
         {message && <p className="mt-4 text-sm text-amber-200">{message}</p>}
       </div>

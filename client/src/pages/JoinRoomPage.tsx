@@ -43,7 +43,7 @@ export function JoinRoomPage() {
       return;
     }
     if (!socket || !connected) {
-      setFormError(connectionError ?? "Connecting to the room server…");
+      setFormError(connectionError ?? "Connecting to the room server...");
       return;
     }
 
@@ -100,7 +100,7 @@ export function JoinRoomPage() {
           disabled={!connected || pendingCode !== null}
           type="submit"
         >
-          {pendingCode ? "Joining…" : "Join room"}
+          {pendingCode ? "Joining..." : "Join room"}
         </button>
       </form>
     </main>

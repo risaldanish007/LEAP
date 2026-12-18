@@ -17,6 +17,10 @@ import {
   type GameEnd,
   type GameProgress,
   type GameText,
+  type GameQuestion,
+  type GameAnswerResult,
+  type GameRound,
+  type GameScores,
   type ServerToClientEvents,
   type SocketError,
 } from "@leap/shared";
@@ -31,6 +35,10 @@ interface SocketContextValue {
   gameText: GameText | null;
   gameProgress: GameProgress | null;
   gameEnd: GameEnd | null;
+  gameQuestion: GameQuestion | null;
+  gameAnswerResult: GameAnswerResult | null;
+  gameRound: GameRound | null;
+  gameScores: GameScores | null;
   socketError: SocketError | null;
   connectionError: string | null;
   connected: boolean;
@@ -52,6 +60,11 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [gameText, setGameText] = useState<GameText | null>(null);
   const [gameProgress, setGameProgress] = useState<GameProgress | null>(null);
   const [gameEnd, setGameEnd] = useState<GameEnd | null>(null);
+  const [gameQuestion, setGameQuestion] = useState<GameQuestion | null>(null);
+  const [gameAnswerResult, setGameAnswerResult] =
+    useState<GameAnswerResult | null>(null);
+  const [gameRound, setGameRound] = useState<GameRound | null>(null);
+  const [gameScores, setGameScores] = useState<GameScores | null>(null);
   const [socketError, setSocketError] = useState<SocketError | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
@@ -76,6 +89,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       setGameText(null);
       setGameProgress(null);
       setGameEnd(null);
+      setGameQuestion(null);
+      setGameAnswerResult(null);
+      setGameRound(null);
+      setGameScores(null);
       setSocketError(null);
       setConnectionError(null);
       setConnected(false);
@@ -117,6 +134,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         setCountdown(null);
         setGameText(null);
         setGameProgress(null);
+        setGameQuestion(null);
+        setGameAnswerResult(null);
+        setGameRound(null);
+        setGameScores(null);
       } else if (
         nextRoom.status === "countdown" ||
         nextRoom.status === "playing"
@@ -137,6 +158,14 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       });
     });
     nextSocket.on(SOCKET_EVENTS.gameProgress, setGameProgress);
+    nextSocket.on(SOCKET_EVENTS.gameQuestion, (question) => {
+      setGameQuestion(question);
+      setGameRound(null);
+      setGameAnswerResult(null);
+    });
+    nextSocket.on(SOCKET_EVENTS.gameAnswerResult, setGameAnswerResult);
+    nextSocket.on(SOCKET_EVENTS.gameRound, setGameRound);
+    nextSocket.on(SOCKET_EVENTS.gameScores, setGameScores);
     nextSocket.on(SOCKET_EVENTS.gameEnd, (result) => {
       setGameEnd(result);
       if (result.xpSaved) {
@@ -173,6 +202,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       gameText,
       gameProgress,
       gameEnd,
+      gameQuestion,
+      gameAnswerResult,
+      gameRound,
+      gameScores,
       socketError,
       connectionError,
       connected,
@@ -187,6 +220,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       gameText,
       gameProgress,
       gameEnd,
+      gameQuestion,
+      gameAnswerResult,
+      gameRound,
+      gameScores,
       socketError,
       connectionError,
       connected,

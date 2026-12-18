@@ -79,7 +79,7 @@ export function OnboardingPage() {
             value={username}
           />
           <span className="mt-1 block text-xs text-slate-500">
-            3–16 characters: letters, numbers, and underscores.
+            3-16 characters: letters, numbers, and underscores.
           </span>
         </label>
         <div>
@@ -98,7 +98,7 @@ export function OnboardingPage() {
           disabled={busy}
           type="submit"
         >
-          {busy ? "Saving profile…" : "Continue"}
+          {busy ? "Saving profile..." : "Continue"}
         </button>
       </form>
     </section>

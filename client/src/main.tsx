@@ -25,7 +25,7 @@ import "./style.css";
 function LoadingScreen() {
   return (
     <main className="grid min-h-screen place-items-center bg-slate-950 text-slate-300">
-      Loading LEAP…
+      Loading LEAP...
     </main>
   );
 }

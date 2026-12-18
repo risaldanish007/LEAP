@@ -29,7 +29,7 @@ Browser (React, hosted on Vercel)
 1. Host emits `room:create` with mode, size, and options. Server returns a room code.
 2. Players emit `room:join` with the code. Server broadcasts `room:state` after every change.
 3. Host emits `room:start`. The server checks there are at least 2 players, moves the room to `countdown`, and sends `game:countdown` with the server start time.
-4. The room manager runs the registered mode through the generic `Game` interface. Type Battle sends a private seeded word stream to each player and handles validated progress updates.
+4. The room manager runs the selected mode through the generic `Game` interface. Type Battle sends a private seeded word stream to each player. CS Quiz broadcasts one question at a time and keeps answers server-side until a round ends.
 5. At the selected duration or after a default win, the server freezes the final player snapshot and calls `award_match_results`. It waits for up to three RPC attempts (about five seconds total) before emitting `game:end`; failed saves still end the match with `xpSaved: false` and no XP totals.
 6. Host or players emit `room:rematch`, returning to `lobby`.
 
@@ -70,17 +70,19 @@ Defined once in `shared/events.ts` with Zod schemas. The current implementation 
 
 **Server to client**
 
-| Event            | Purpose                                                                           |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `room:state`     | Full room snapshot (players, host, mode, status, settings). Sent on every change. |
-| `game:countdown` | Server start time for the 3-2-1                                                   |
-| `game:text`      | Next chunk of the Type Battle word stream                                         |
-| `game:question`  | Current CS Quiz question (no answer)                                              |
-| `game:problem`   | Current Math Duel problem (no answer)                                             |
-| `game:progress`  | Everyone's progress and the current leader                                        |
-| `game:round`     | CS Quiz round result (who scored, answer reveal)                                  |
-| `game:end`       | Final Type Battle ranking, XP saved status, awards, totals, and level changes     |
-| `error`          | Clear message and error code                                                      |
+| Event               | Purpose                                                                           |
+| ------------------- | --------------------------------------------------------------------------------- |
+| `room:state`        | Full room snapshot (players, host, mode, status, settings). Sent on every change. |
+| `game:countdown`    | Server start time for the 3-2-1                                                   |
+| `game:text`         | Next chunk of the Type Battle word stream                                         |
+| `game:question`     | Current CS Quiz question, tier, points, and server-clock deadline (no answer)     |
+| `game:problem`      | Current Math Duel problem (no answer)                                             |
+| `game:progress`     | Everyone's progress and the current leader                                        |
+| `game:round`        | CS Quiz round result (who scored, answer reveal)                                  |
+| `game:answerResult` | Private wrong-answer lockout deadline                                             |
+| `game:scores`       | Current CS Quiz points for every player                                           |
+| `game:end`          | Final Type Battle ranking, XP saved status, awards, totals, and level changes     |
+| `error`             | Clear message and error code                                                      |
 
 Rules for events:
 

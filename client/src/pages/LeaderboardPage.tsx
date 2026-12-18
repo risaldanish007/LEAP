@@ -60,7 +60,7 @@ export function LeaderboardPage() {
             onClick={() => void loadBoard()}
             type="button"
           >
-            {loading ? "Refreshing…" : "Refresh"}
+            {loading ? "Refreshing..." : "Refresh"}
           </button>
         </div>
 
@@ -69,7 +69,7 @@ export function LeaderboardPage() {
             aria-live="polite"
             className="mt-8 rounded-2xl border border-white/10 bg-slate-950/50 p-6 text-slate-300"
           >
-            Loading leaderboard…
+            Loading leaderboard...
           </p>
         )}
         {!loading && error && (
@@ -136,7 +136,7 @@ export function LeaderboardPage() {
           className="mt-7 inline-flex text-sm font-semibold text-cyan-300 hover:text-cyan-200"
           to="/"
         >
-          ← Back home
+          &lt;- Back home
         </Link>
       </div>
     </main>
@@ -173,7 +173,7 @@ function LeaderboardRow({
         <p className="truncate font-semibold text-white">{entry.username}</p>
         <p className="text-xs text-slate-400">{entry.title}</p>
         <p className="mt-1 text-xs text-slate-400 sm:hidden">
-          {domain?.name ?? entry.domain} · Level {entry.level} ·{" "}
+          {domain?.name ?? entry.domain} | Level {entry.level} |{" "}
           {entry.xp.toLocaleString()} XP
         </p>
       </div>

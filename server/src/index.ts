@@ -6,6 +6,7 @@ import { supabaseAdmin } from "./lib/supabaseAdmin.js";
 import { RoomManager } from "./rooms/RoomManager.js";
 import { attachRoomSocketServer } from "./rooms/socketServer.js";
 import { TypeBattleGame } from "./games/typeBattle.js";
+import { CsQuizGame, loadQuizQuestions } from "./games/csQuiz.js";
 import { MatchSaveService } from "./games/saveMatch.js";
 import { profileRouter } from "./routes/profile.js";
 
@@ -13,8 +14,12 @@ const app = express();
 const httpServer = createServer(app);
 const clientOrigin = process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
 const matchSaveService = new MatchSaveService(supabaseAdmin);
+const quizQuestions = loadQuizQuestions();
 const roomManager = new RoomManager({
-  gameFactory: (events) => new TypeBattleGame(events),
+  gameFactory: (mode, events) =>
+    mode === "cs-quiz"
+      ? new CsQuizGame(events, quizQuestions)
+      : new TypeBattleGame(events),
   saveMatch: (input) => matchSaveService.save(input),
 });
 attachRoomSocketServer(httpServer, clientOrigin, roomManager);

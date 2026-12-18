@@ -1,4 +1,4 @@
-import type { RoomPlayer, TimerOptions } from "@leap/shared";
+import type { GameMode, RoomPlayer, TimerOptions } from "@leap/shared";
 import type { MatchEndReason } from "@leap/shared";
 
 export type GamePlayer = Pick<
@@ -8,15 +8,15 @@ export type GamePlayer = Pick<
 export interface GameResult {
   userId: string;
   username: string;
-  correctChars: number;
-  wpm: number;
+  score: number;
+  wpm: number | null;
   placement: number;
   forfeited: boolean;
 }
 
 export interface GameEvents {
-  room(event: "game:countdown" | "game:progress", payload: unknown): void;
-  player(userId: string, event: "game:text", payload: unknown): void;
+  room(event: string, payload: unknown): void;
+  player(userId: string, event: string, payload: unknown): void;
   status(status: "countdown" | "playing" | "results"): void;
   end(results: GameResult[], endReason: MatchEndReason): void;
 }
@@ -25,7 +25,7 @@ export interface Game {
   readonly matchId: string;
   start(
     players: GamePlayer[],
-    options: { timerSeconds: TimerOptions },
+    options: { timerSeconds: TimerOptions | null },
     startsAt: number,
   ): void;
   onPlayerEvent(playerId: string, event: unknown): void;
@@ -34,10 +34,14 @@ export interface Game {
     countdown?: unknown;
     text?: unknown;
     progress?: unknown;
+    question?: unknown;
+    scores?: unknown;
+    round?: unknown;
+    answerResult?: unknown;
   };
   isFinished(): boolean;
   getResults(): GameResult[];
   forfeit(playerId: string): void;
 }
 
-export type GameFactory = (events: GameEvents) => Game;
+export type GameFactory = (mode: GameMode, events: GameEvents) => Game;

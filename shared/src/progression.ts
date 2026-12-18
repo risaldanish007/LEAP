@@ -14,7 +14,9 @@ export const MAX_LEVEL_SEARCH = 1000;
 const calculateXpInputSchema = z.object({
   placement: z.number().int().min(1),
   roomSize: z.union([z.literal(2), z.literal(4), z.literal(6)]),
-  durationSeconds: z.union([z.literal(30), z.literal(60), z.literal(120)]),
+  durationSeconds: z
+    .union([z.literal(30), z.literal(60), z.literal(120)])
+    .nullable(),
   forfeited: z.boolean().default(false),
   defaultWin: z.boolean().default(false),
 });
@@ -59,7 +61,10 @@ export function calculateXp(input: CalculateXpInput): CalculatedXp {
         : 0
       : (PLACEMENT_BONUS[parsed.placement as keyof typeof PLACEMENT_BONUS] ??
         0);
-  const durationMultiplier = DURATION_MULTIPLIER[parsed.durationSeconds];
+  const durationMultiplier =
+    parsed.durationSeconds === null
+      ? 1
+      : DURATION_MULTIPLIER[parsed.durationSeconds];
   const sizeMultiplier = SIZE_MULTIPLIER[parsed.roomSize];
 
   return {

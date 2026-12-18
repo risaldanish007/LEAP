@@ -59,14 +59,14 @@ export type RoomGameEvent =
   | {
       type: "room";
       code: string;
-      event: "game:countdown" | "game:progress" | "game:end";
+      event: string;
       payload: unknown;
     }
   | {
       type: "player";
       code: string;
       userId: string;
-      event: "game:text";
+      event: string;
       payload: unknown;
     };
 
@@ -273,7 +273,7 @@ export class RoomManager {
       },
     };
     // TODO: Register future game modes through the same mode-agnostic Game port.
-    const game = this.gameFactory(events);
+    const game = this.gameFactory(room.mode, events);
     gameReference.current = game;
     room.game = game;
     const startsAt = this.now() + GAME_COUNTDOWN_SECONDS * 1000;
@@ -295,6 +295,12 @@ export class RoomManager {
   }
 
   gameProgress(userId: string, payload: unknown): void {
+    const room = this.getRoomForUserOrThrow(userId);
+    if (room.status !== "playing" || !room.game) return;
+    room.game.onPlayerEvent(userId, payload);
+  }
+
+  gameAnswer(userId: string, payload: unknown): void {
     const room = this.getRoomForUserOrThrow(userId);
     if (room.status !== "playing" || !room.game) return;
     room.game.onPlayerEvent(userId, payload);

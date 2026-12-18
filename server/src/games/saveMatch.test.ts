@@ -14,7 +14,7 @@ const participants: GameResult[] = [
   {
     userId: firstUser,
     username: "One",
-    correctChars: 90,
+    score: 90,
     wpm: 30,
     placement: 1,
     forfeited: false,
@@ -22,7 +22,7 @@ const participants: GameResult[] = [
   {
     userId: secondUser,
     username: "Two",
-    correctChars: 60,
+    score: 60,
     wpm: 20,
     placement: 2,
     forfeited: false,

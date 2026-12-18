@@ -47,10 +47,10 @@ export class TypeBattleGame implements Game {
 
   start(
     players: GamePlayer[],
-    options: { timerSeconds: TimerOptions },
+    options: { timerSeconds: TimerOptions | null },
     startsAt: number,
   ): void {
-    this.timerSeconds = options.timerSeconds;
+    this.timerSeconds = options.timerSeconds ?? 60;
     this.startsAt = startsAt;
     this.endsAt = startsAt + this.timerSeconds * 1000;
     for (const player of players) {
@@ -230,7 +230,7 @@ export class TypeBattleGame implements Game {
     return sorted.map(([userId, value], index) => ({
       userId,
       username: this.players.get(userId)?.username ?? "Player",
-      correctChars: value.correctChars,
+      score: value.correctChars,
       wpm: this.calculateWpm(value.correctChars),
       placement: index + 1,
       forfeited: value.forfeited,

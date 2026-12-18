@@ -51,13 +51,13 @@ The server sends "game starts at server time T". Clients measure their clock off
 
 Krillion-style buzzer, but with common IT general knowledge instead of rare answers.
 
-- Everyone sees the **same question** at the same time, ramping from easy to hard.
+- Everyone sees the **same question** at the same time. Questions 1–8 are easy, 9–17 are medium, and 18–25 are hard. A question is selected randomly from active questions in its tier.
 - Answers are **typed**. The server matches against an alias list per question after normalizing (lowercase, trim, collapse spaces, strip punctuation). Example: `RAM`, `random access memory`.
 - **First correct answer wins the point.** The round locks immediately for everyone. Node processes events one at a time, so the first processed wins.
 - **Wrong answer:** that player is locked out for **3 seconds** on that question. No point penalty.
 - **Round timeout:** **20 seconds**. Then the answer is revealed and nobody scores.
 - **Points:** easy 1, medium 2, hard 3.
-- **Match ends** when someone reaches **10 points**, or after **25 questions**. If the cap is reached, rank by points. A tie for first gets one sudden-death question.
+- **Match ends** when someone reaches **10 points**, or after **25 questions**. If first place is tied at the cap, play up to three sudden-death rounds using random hard questions. The first correct answer in a sudden-death round wins. If no round breaks the tie, the player who reached their tied score first ranks higher.
 - Never repeat a question within a match.
 - Never send the answer or alias list to clients, only the question.
 - Question bank: 100 to 150 questions with `id`, `text`, `difficulty`, `answers[]`. A human must review them.
@@ -157,11 +157,11 @@ Required at signup (no skip). Stored as a fixed ID, displayed with a friendly na
 
 ## 9. Leaderboards (all ranked by XP)
 
-| Board   | Phase | Shows                                                  |
-| ------- | ----- | ------------------------------------------------------ |
+| Board   | Phase | Shows                                                                |
+| ------- | ----- | -------------------------------------------------------------------- |
 | Global  | 1     | Top 50 players with XP above 0, plus the player's own rank and entry |
-| Domain  | 2     | Players in the chosen domain (dropdown to view others) |
-| Friends | 3     | You and your accepted friends                          |
+| Domain  | 2     | Players in the chosen domain (dropdown to view others)               |
+| Friends | 3     | You and your accepted friends                                        |
 
 Per-mode and weekly boards are stretch goals.
 

@@ -46,6 +46,15 @@ describe("calculateXp", () => {
     ).toEqual({ xpWithBonus: 84, xpWithoutBonus: 34 });
   });
 
+  it("uses a 1.0 duration multiplier when a mode has no duration", () => {
+    expect(
+      calculateXp({ placement: 1, roomSize: 2, durationSeconds: null }),
+    ).toEqual({
+      xpWithBonus: 60,
+      xpWithoutBonus: 20,
+    });
+  });
+
   it("awards flat XP for forfeits and default wins", () => {
     expect(
       calculateXp({

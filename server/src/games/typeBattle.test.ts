@@ -78,11 +78,11 @@ describe("TypeBattleGame", () => {
     game.onPlayerEvent(players[0].userId, { correctChars: 25 });
     game.onPlayerEvent(players[0].userId, { correctChars: 10 });
     game.onPlayerEvent(players[0].userId, { correctChars: 31 });
-    expect(game.getResults()[0].correctChars).toBe(25);
+    expect(game.getResults()[0].score).toBe(25);
 
     vi.setSystemTime(startAt + 20_000);
     game.onPlayerEvent(players[0].userId, { correctChars: sentLength + 1 });
-    expect(game.getResults()[0].correctChars).toBe(25);
+    expect(game.getResults()[0].score).toBe(25);
   });
 
   it("ranks higher correct-character counts first", () => {

@@ -25,8 +25,8 @@ export function LeaderBar({
         >
           {username}
           {isMe ? " (you)" : ""}
-          {isLeader ? " · leading" : ""}
-          {!connected ? " · reconnecting" : ""}
+          {isLeader ? " - leading" : ""}
+          {!connected ? " - reconnecting" : ""}
         </span>
         <span className="text-slate-400">{wpm} WPM</span>
       </div>

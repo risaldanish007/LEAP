@@ -3,633 +3,469 @@
     "id": "q-0001",
     "text": "What does CPU stand for?",
     "difficulty": "easy",
-    "answers": [
-      "central processing unit"
-    ],
+    "answers": ["central processing unit"],
     "active": true
   },
   {
     "id": "q-0002",
     "text": "What does RAM stand for?",
     "difficulty": "easy",
-    "answers": [
-      "random access memory"
-    ],
+    "answers": ["random access memory"],
     "active": true
   },
   {
     "id": "q-0003",
     "text": "What does HTML stand for?",
     "difficulty": "easy",
-    "answers": [
-      "hypertext markup language"
-    ],
+    "answers": ["hypertext markup language"],
     "active": true
   },
   {
     "id": "q-0004",
     "text": "What does URL stand for?",
     "difficulty": "easy",
-    "answers": [
-      "uniform resource locator"
-    ],
+    "answers": ["uniform resource locator"],
     "active": true
   },
   {
     "id": "q-0005",
     "text": "What does USB stand for?",
     "difficulty": "easy",
-    "answers": [
-      "universal serial bus"
-    ],
+    "answers": ["universal serial bus"],
     "active": true
   },
   {
     "id": "q-0006",
     "text": "What does WWW stand for?",
     "difficulty": "easy",
-    "answers": [
-      "world wide web"
-    ],
+    "answers": ["world wide web"],
     "active": true
   },
   {
     "id": "q-0007",
     "text": "What does PDF stand for?",
     "difficulty": "easy",
-    "answers": [
-      "portable document format"
-    ],
+    "answers": ["portable document format"],
     "active": true
   },
   {
     "id": "q-0008",
     "text": "What does GPU stand for?",
     "difficulty": "easy",
-    "answers": [
-      "graphics processing unit",
-      "graphic processing unit"
-    ],
+    "answers": ["graphics processing unit", "graphic processing unit"],
     "active": true
   },
   {
     "id": "q-0009",
     "text": "What does SSD stand for?",
     "difficulty": "easy",
-    "answers": [
-      "solid state drive",
-      "solidstate drive"
-    ],
+    "answers": ["solid state drive", "solidstate drive"],
     "active": true
   },
   {
     "id": "q-0010",
     "text": "What does AI stand for?",
     "difficulty": "easy",
-    "answers": [
-      "artificial intelligence"
-    ],
+    "answers": ["artificial intelligence"],
     "active": true
   },
   {
     "id": "q-0011",
     "text": "What is the main circuit board inside a computer called?",
     "difficulty": "easy",
-    "answers": [
-      "motherboard",
-      "mother board",
-      "mainboard",
-      "main board"
-    ],
+    "answers": ["motherboard", "mother board", "mainboard", "main board"],
     "active": true
   },
   {
     "id": "q-0012",
     "text": "What do you call a small picture on a screen that represents a program or file?",
     "difficulty": "easy",
-    "answers": [
-      "icon"
-    ],
+    "answers": ["icon"],
     "active": true
   },
   {
     "id": "q-0013",
     "text": "Which company created the Windows operating system?",
     "difficulty": "easy",
-    "answers": [
-      "microsoft"
-    ],
+    "answers": ["microsoft"],
     "active": true
   },
   {
     "id": "q-0014",
     "text": "Which company makes the iPhone?",
     "difficulty": "easy",
-    "answers": [
-      "apple"
-    ],
+    "answers": ["apple"],
     "active": true
   },
   {
     "id": "q-0015",
     "text": "What is the name of Google's web browser?",
     "difficulty": "easy",
-    "answers": [
-      "chrome",
-      "google chrome"
-    ],
+    "answers": ["chrome", "google chrome"],
     "active": true
   },
   {
     "id": "q-0016",
     "text": "Which programming language shares its name with a large snake?",
     "difficulty": "easy",
-    "answers": [
-      "python"
-    ],
+    "answers": ["python"],
     "active": true
   },
   {
     "id": "q-0017",
     "text": "What is unwanted bulk email commonly called?",
     "difficulty": "easy",
-    "answers": [
-      "spam"
-    ],
+    "answers": ["spam"],
     "active": true
   },
   {
     "id": "q-0018",
     "text": "What is software designed to harm or damage a computer called?",
     "difficulty": "easy",
-    "answers": [
-      "malware",
-      "malicious software"
-    ],
+    "answers": ["malware", "malicious software"],
     "active": true
   },
   {
     "id": "q-0019",
     "text": "Which keyboard key deletes the character to the left of the cursor?",
     "difficulty": "easy",
-    "answers": [
-      "backspace",
-      "back space"
-    ],
+    "answers": ["backspace", "back space"],
     "active": true
   },
   {
     "id": "q-0020",
     "text": "Which keyboard key do you hold to type a capital letter without Caps Lock?",
     "difficulty": "easy",
-    "answers": [
-      "shift",
-      "shift key"
-    ],
+    "answers": ["shift", "shift key"],
     "active": true
   },
   {
     "id": "q-0021",
     "text": "How many bits are in one byte?",
     "difficulty": "easy",
-    "answers": [
-      "8",
-      "eight"
-    ],
+    "answers": ["8", "eight"],
     "active": true
   },
   {
     "id": "q-0022",
     "text": "What is the free, open source operating system kernel created by Linus Torvalds called?",
     "difficulty": "easy",
-    "answers": [
-      "linux",
-      "linux kernel"
-    ],
+    "answers": ["linux", "linux kernel"],
     "active": true
   },
   {
     "id": "q-0023",
     "text": "What does OS stand for?",
     "difficulty": "easy",
-    "answers": [
-      "operating system"
-    ],
+    "answers": ["operating system"],
     "active": true
   },
   {
     "id": "q-0024",
     "text": "What is the program you use to view websites called?",
     "difficulty": "easy",
-    "answers": [
-      "browser",
-      "web browser"
-    ],
+    "answers": ["browser", "web browser"],
     "active": true
   },
   {
     "id": "q-0025",
     "text": "What does LAN stand for?",
     "difficulty": "easy",
-    "answers": [
-      "local area network"
-    ],
+    "answers": ["local area network"],
     "active": true
   },
   {
     "id": "q-0026",
     "text": "What does ISP stand for?",
     "difficulty": "easy",
-    "answers": [
-      "internet service provider"
-    ],
+    "answers": ["internet service provider"],
     "active": true
   },
   {
     "id": "q-0027",
     "text": "What do you call an extra copy of your data kept in case the original is lost?",
     "difficulty": "easy",
-    "answers": [
-      "backup",
-      "back up"
-    ],
+    "answers": ["backup", "back up"],
     "active": true
   },
   {
     "id": "q-0028",
     "text": "What is the name of Microsoft's spreadsheet program?",
     "difficulty": "easy",
-    "answers": [
-      "excel",
-      "microsoft excel",
-      "ms excel"
-    ],
+    "answers": ["excel", "microsoft excel", "ms excel"],
     "active": true
   },
   {
     "id": "q-0029",
     "text": "What is a mistake or error in a computer program commonly called?",
     "difficulty": "easy",
-    "answers": [
-      "bug"
-    ],
+    "answers": ["bug"],
     "active": true
   },
   {
     "id": "q-0030",
     "text": "What does PC stand for in computing?",
     "difficulty": "easy",
-    "answers": [
-      "personal computer"
-    ],
+    "answers": ["personal computer"],
     "active": true
   },
   {
     "id": "q-0031",
     "text": "What does GB stand for in computer storage?",
     "difficulty": "easy",
-    "answers": [
-      "gigabyte",
-      "gigabytes"
-    ],
+    "answers": ["gigabyte", "gigabytes"],
     "active": true
   },
   {
     "id": "q-0032",
     "text": "What does FAQ stand for?",
     "difficulty": "easy",
-    "answers": [
-      "frequently asked questions",
-      "frequently asked question"
-    ],
+    "answers": ["frequently asked questions", "frequently asked question"],
     "active": true
   },
   {
     "id": "q-0033",
     "text": "What is the name of Google's mobile operating system?",
     "difficulty": "easy",
-    "answers": [
-      "android"
-    ],
+    "answers": ["android"],
     "active": true
   },
   {
     "id": "q-0034",
     "text": "What is the most widely used search engine in the world?",
     "difficulty": "easy",
-    "answers": [
-      "google"
-    ],
+    "answers": ["google"],
     "active": true
   },
   {
     "id": "q-0035",
     "text": "What does GUI stand for?",
     "difficulty": "easy",
-    "answers": [
-      "graphical user interface",
-      "graphic user interface"
-    ],
+    "answers": ["graphical user interface", "graphic user interface"],
     "active": true
   },
   {
     "id": "q-0036",
     "text": "What does DNS stand for?",
     "difficulty": "medium",
-    "answers": [
-      "domain name system"
-    ],
+    "answers": ["domain name system"],
     "active": true
   },
   {
     "id": "q-0037",
     "text": "What does HTTP stand for?",
     "difficulty": "medium",
-    "answers": [
-      "hypertext transfer protocol"
-    ],
+    "answers": ["hypertext transfer protocol"],
     "active": true
   },
   {
     "id": "q-0038",
     "text": "What does SQL stand for?",
     "difficulty": "medium",
-    "answers": [
-      "structured query language"
-    ],
+    "answers": ["structured query language"],
     "active": true
   },
   {
     "id": "q-0039",
     "text": "What does API stand for?",
     "difficulty": "medium",
-    "answers": [
-      "application programming interface"
-    ],
+    "answers": ["application programming interface"],
     "active": true
   },
   {
     "id": "q-0040",
     "text": "What does IP stand for in IP address?",
     "difficulty": "medium",
-    "answers": [
-      "internet protocol"
-    ],
+    "answers": ["internet protocol"],
     "active": true
   },
   {
     "id": "q-0041",
     "text": "What does CSS stand for?",
     "difficulty": "medium",
-    "answers": [
-      "cascading style sheets",
-      "cascading style sheet"
-    ],
+    "answers": ["cascading style sheets", "cascading style sheet"],
     "active": true
   },
   {
     "id": "q-0042",
     "text": "What does JSON stand for?",
     "difficulty": "medium",
-    "answers": [
-      "javascript object notation"
-    ],
+    "answers": ["javascript object notation"],
     "active": true
   },
   {
     "id": "q-0043",
     "text": "What does VPN stand for?",
     "difficulty": "medium",
-    "answers": [
-      "virtual private network"
-    ],
+    "answers": ["virtual private network"],
     "active": true
   },
   {
     "id": "q-0044",
     "text": "What does the S in HTTPS stand for?",
     "difficulty": "medium",
-    "answers": [
-      "secure"
-    ],
+    "answers": ["secure"],
     "active": true
   },
   {
     "id": "q-0045",
     "text": "What does IDE stand for in programming?",
     "difficulty": "medium",
-    "answers": [
-      "integrated development environment"
-    ],
+    "answers": ["integrated development environment"],
     "active": true
   },
   {
     "id": "q-0046",
     "text": "What does OOP stand for in programming?",
     "difficulty": "medium",
-    "answers": [
-      "object oriented programming",
-      "objectoriented programming"
-    ],
+    "answers": ["object oriented programming", "objectoriented programming"],
     "active": true
   },
   {
     "id": "q-0047",
     "text": "What does ROM stand for?",
     "difficulty": "medium",
-    "answers": [
-      "read only memory",
-      "readonly memory"
-    ],
+    "answers": ["read only memory", "readonly memory"],
     "active": true
   },
   {
     "id": "q-0048",
     "text": "What does UI stand for in app and web design?",
     "difficulty": "medium",
-    "answers": [
-      "user interface"
-    ],
+    "answers": ["user interface"],
     "active": true
   },
   {
     "id": "q-0049",
     "text": "What does UX stand for in app and web design?",
     "difficulty": "medium",
-    "answers": [
-      "user experience"
-    ],
+    "answers": ["user experience"],
     "active": true
   },
   {
     "id": "q-0050",
     "text": "What is the name of the version control system created by Linus Torvalds?",
     "difficulty": "medium",
-    "answers": [
-      "git"
-    ],
+    "answers": ["git"],
     "active": true
   },
   {
     "id": "q-0051",
     "text": "What website owned by Microsoft is the most popular place to host Git repositories?",
     "difficulty": "medium",
-    "answers": [
-      "github",
-      "git hub"
-    ],
+    "answers": ["github", "git hub"],
     "active": true
   },
   {
     "id": "q-0052",
     "text": "Which data structure follows the first in, first out rule?",
     "difficulty": "medium",
-    "answers": [
-      "queue"
-    ],
+    "answers": ["queue"],
     "active": true
   },
   {
     "id": "q-0053",
     "text": "Which data structure follows the last in, first out rule?",
     "difficulty": "medium",
-    "answers": [
-      "stack"
-    ],
+    "answers": ["stack"],
     "active": true
   },
   {
     "id": "q-0054",
     "text": "What is the process of finding and fixing errors in code called?",
     "difficulty": "medium",
-    "answers": [
-      "debugging",
-      "debug"
-    ],
+    "answers": ["debugging", "debug"],
     "active": true
   },
   {
     "id": "q-0055",
     "text": "What is the process of translating source code into machine code called?",
     "difficulty": "medium",
-    "answers": [
-      "compiling",
-      "compilation",
-      "compile"
-    ],
+    "answers": ["compiling", "compilation", "compile"],
     "active": true
   },
   {
     "id": "q-0056",
     "text": "What type of attack uses fake emails or websites to trick people into giving away passwords?",
     "difficulty": "medium",
-    "answers": [
-      "phishing"
-    ],
+    "answers": ["phishing"],
     "active": true
   },
   {
     "id": "q-0057",
     "text": "What is the process of converting data into a secret code called?",
     "difficulty": "medium",
-    "answers": [
-      "encryption",
-      "encrypting"
-    ],
+    "answers": ["encryption", "encrypting"],
     "active": true
   },
   {
     "id": "q-0058",
     "text": "What network security system monitors and filters incoming and outgoing traffic?",
     "difficulty": "medium",
-    "answers": [
-      "firewall"
-    ],
+    "answers": ["firewall"],
     "active": true
   },
   {
     "id": "q-0059",
     "text": "What is the name of Amazon's cloud computing platform?",
     "difficulty": "medium",
-    "answers": [
-      "aws",
-      "amazon web services"
-    ],
+    "answers": ["aws", "amazon web services"],
     "active": true
   },
   {
     "id": "q-0060",
     "text": "What popular tool packages applications into containers?",
     "difficulty": "medium",
-    "answers": [
-      "docker"
-    ],
+    "answers": ["docker"],
     "active": true
   },
   {
     "id": "q-0061",
     "text": "Which programming language makes web pages interactive and runs in the browser?",
     "difficulty": "medium",
-    "answers": [
-      "javascript",
-      "js"
-    ],
+    "answers": ["javascript", "js"],
     "active": true
   },
   {
     "id": "q-0062",
     "text": "What type of program translates and runs code line by line?",
     "difficulty": "medium",
-    "answers": [
-      "interpreter"
-    ],
+    "answers": ["interpreter"],
     "active": true
   },
   {
     "id": "q-0063",
     "text": "What does TCP stand for?",
     "difficulty": "medium",
-    "answers": [
-      "transmission control protocol"
-    ],
+    "answers": ["transmission control protocol"],
     "active": true
   },
   {
     "id": "q-0064",
     "text": "What do you call computing services like storage and servers delivered over the internet?",
     "difficulty": "medium",
-    "answers": [
-      "cloud computing",
-      "cloud"
-    ],
+    "answers": ["cloud computing", "cloud"],
     "active": true
   },
   {
     "id": "q-0065",
     "text": "Who co-founded Microsoft with Paul Allen?",
     "difficulty": "medium",
-    "answers": [
-      "bill gates",
-      "gates"
-    ],
+    "answers": ["bill gates", "gates"],
     "active": true
   },
   {
     "id": "q-0066",
     "text": "Which keyword defines a function in Python?",
     "difficulty": "medium",
-    "answers": [
-      "def"
-    ],
+    "answers": ["def"],
     "active": true
   },
   {
     "id": "q-0067",
     "text": "What is the standard port number for HTTPS?",
     "difficulty": "medium",
-    "answers": [
-      "443"
-    ],
+    "answers": ["443"],
     "active": true
   },
   {
@@ -648,58 +484,42 @@
     "id": "q-0069",
     "text": "What does the N in MERN stand for?",
     "difficulty": "medium",
-    "answers": [
-      "node",
-      "nodejs",
-      "node js"
-    ],
+    "answers": ["node", "nodejs", "node js"],
     "active": true
   },
   {
     "id": "q-0070",
     "text": "Which programming language is used to build apps with Flutter?",
     "difficulty": "medium",
-    "answers": [
-      "dart"
-    ],
+    "answers": ["dart"],
     "active": true
   },
   {
     "id": "q-0071",
     "text": "What does QA stand for in software testing?",
     "difficulty": "medium",
-    "answers": [
-      "quality assurance"
-    ],
+    "answers": ["quality assurance"],
     "active": true
   },
   {
     "id": "q-0072",
     "text": "What is testing small individual pieces of code called?",
     "difficulty": "medium",
-    "answers": [
-      "unit testing",
-      "unit test",
-      "unit tests"
-    ],
+    "answers": ["unit testing", "unit test", "unit tests"],
     "active": true
   },
   {
     "id": "q-0073",
     "text": "Which Python library is widely used for data analysis with DataFrames?",
     "difficulty": "medium",
-    "answers": [
-      "pandas"
-    ],
+    "answers": ["pandas"],
     "active": true
   },
   {
     "id": "q-0074",
     "text": "What does ML stand for in AI?",
     "difficulty": "medium",
-    "answers": [
-      "machine learning"
-    ],
+    "answers": ["machine learning"],
     "active": true
   },
   {
@@ -717,56 +537,42 @@
     "id": "q-0076",
     "text": "What does ASCII stand for?",
     "difficulty": "hard",
-    "answers": [
-      "american standard code for information interchange"
-    ],
+    "answers": ["american standard code for information interchange"],
     "active": true
   },
   {
     "id": "q-0077",
     "text": "What does MAC stand for in MAC address?",
     "difficulty": "hard",
-    "answers": [
-      "media access control"
-    ],
+    "answers": ["media access control"],
     "active": true
   },
   {
     "id": "q-0078",
     "text": "What does ETL stand for in data work?",
     "difficulty": "hard",
-    "answers": [
-      "extract transform load",
-      "extract transform and load"
-    ],
+    "answers": ["extract transform load", "extract transform and load"],
     "active": true
   },
   {
     "id": "q-0079",
     "text": "How many layers are in the OSI model?",
     "difficulty": "hard",
-    "answers": [
-      "7",
-      "seven"
-    ],
+    "answers": ["7", "seven"],
     "active": true
   },
   {
     "id": "q-0080",
     "text": "What does DHCP stand for?",
     "difficulty": "hard",
-    "answers": [
-      "dynamic host configuration protocol"
-    ],
+    "answers": ["dynamic host configuration protocol"],
     "active": true
   },
   {
     "id": "q-0081",
     "text": "What does SMTP stand for?",
     "difficulty": "hard",
-    "answers": [
-      "simple mail transfer protocol"
-    ],
+    "answers": ["simple mail transfer protocol"],
     "active": true
   },
   {
@@ -783,40 +589,28 @@
     "id": "q-0083",
     "text": "What does CDN stand for?",
     "difficulty": "hard",
-    "answers": [
-      "content delivery network",
-      "content distribution network"
-    ],
+    "answers": ["content delivery network", "content distribution network"],
     "active": true
   },
   {
     "id": "q-0084",
     "text": "What simple sorting algorithm repeatedly swaps adjacent elements that are in the wrong order?",
     "difficulty": "hard",
-    "answers": [
-      "bubble sort",
-      "bubblesort"
-    ],
+    "answers": ["bubble sort", "bubblesort"],
     "active": true
   },
   {
     "id": "q-0085",
     "text": "Which search algorithm repeatedly halves a sorted list to find a value?",
     "difficulty": "hard",
-    "answers": [
-      "binary search"
-    ],
+    "answers": ["binary search"],
     "active": true
   },
   {
     "id": "q-0086",
     "text": "What is a function that calls itself called?",
     "difficulty": "hard",
-    "answers": [
-      "recursion",
-      "recursive function",
-      "recursive"
-    ],
+    "answers": ["recursion", "recursive function", "recursive"],
     "active": true
   },
   {
@@ -835,9 +629,7 @@
     "id": "q-0088",
     "text": "What database key uniquely identifies each row in a table?",
     "difficulty": "hard",
-    "answers": [
-      "primary key"
-    ],
+    "answers": ["primary key"],
     "active": true
   },
   {
@@ -854,65 +646,49 @@
     "id": "q-0090",
     "text": "What does JWT stand for?",
     "difficulty": "hard",
-    "answers": [
-      "json web token"
-    ],
+    "answers": ["json web token"],
     "active": true
   },
   {
     "id": "q-0091",
     "text": "What does REST stand for in REST API?",
     "difficulty": "hard",
-    "answers": [
-      "representational state transfer"
-    ],
+    "answers": ["representational state transfer"],
     "active": true
   },
   {
     "id": "q-0092",
     "text": "Which Linux command lists the files in a directory?",
     "difficulty": "hard",
-    "answers": [
-      "ls"
-    ],
+    "answers": ["ls"],
     "active": true
   },
   {
     "id": "q-0093",
     "text": "Which Git command creates a copy of a remote repository on your computer?",
     "difficulty": "hard",
-    "answers": [
-      "git clone",
-      "clone"
-    ],
+    "answers": ["git clone", "clone"],
     "active": true
   },
   {
     "id": "q-0094",
     "text": "What does DRY stand for as a programming principle?",
     "difficulty": "hard",
-    "answers": [
-      "dont repeat yourself",
-      "don t repeat yourself"
-    ],
+    "answers": ["dont repeat yourself", "don t repeat yourself"],
     "active": true
   },
   {
     "id": "q-0095",
     "text": "What does CI stand for in CI/CD?",
     "difficulty": "hard",
-    "answers": [
-      "continuous integration"
-    ],
+    "answers": ["continuous integration"],
     "active": true
   },
   {
     "id": "q-0096",
     "text": "What does NAT stand for in networking?",
     "difficulty": "hard",
-    "answers": [
-      "network address translation"
-    ],
+    "answers": ["network address translation"],
     "active": true
   },
   {
@@ -932,29 +708,21 @@
     "id": "q-0098",
     "text": "Which sorting algorithm picks a pivot element?",
     "difficulty": "hard",
-    "answers": [
-      "quicksort",
-      "quick sort"
-    ],
+    "answers": ["quicksort", "quick sort"],
     "active": true
   },
   {
     "id": "q-0099",
     "text": "What does ACID stand for in database transactions?",
     "difficulty": "hard",
-    "answers": [
-      "atomicity consistency isolation durability"
-    ],
+    "answers": ["atomicity consistency isolation durability"],
     "active": true
   },
   {
     "id": "q-0100",
     "text": "What does BIOS stand for?",
     "difficulty": "hard",
-    "answers": [
-      "basic input output system",
-      "basic inputoutput system"
-    ],
+    "answers": ["basic input output system", "basic inputoutput system"],
     "active": true
   }
 ]

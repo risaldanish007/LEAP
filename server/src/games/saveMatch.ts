@@ -179,8 +179,8 @@ function createRpcPayload(input: MatchSaveInput): Record<string, unknown> {
       });
       return {
         user_id: player.userId,
-        score: player.correctChars,
-        wpm: Math.round(player.wpm),
+        score: player.score,
+        wpm: player.wpm === null ? null : Math.round(player.wpm),
         placement: player.placement,
         forfeited: player.forfeited,
         xp_with_bonus: xp.xpWithBonus,

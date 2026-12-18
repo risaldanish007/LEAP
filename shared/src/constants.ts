@@ -13,8 +13,18 @@ export const GAME_COUNTDOWN_SECONDS = 3;
 export const GAME_PROGRESS_THROTTLE_MS = 150;
 export const TYPE_BATTLE_MAX_CHARS_PER_SECOND = 25;
 export const TYPE_BATTLE_TEXT_CHUNK_WORDS = 40;
+export const QUIZ_ROUND_SECONDS = 20;
+export const QUIZ_WRONG_LOCKOUT_SECONDS = 3;
+export const QUIZ_TARGET_SCORE = 10;
+export const QUIZ_MAX_QUESTIONS = 25;
+export const QUIZ_POINTS = { easy: 1, medium: 2, hard: 3 } as const;
+export const QUIZ_BETWEEN_ROUNDS_MS = 3000;
+export const QUIZ_MAX_ANSWER_LENGTH = 100;
 export const DOMAIN_CHANGE_COOLDOWN_DAYS = 30;
 
-export const GAME_MODES = [{ id: "type-battle", name: "Type Battle" }] as const;
+export const GAME_MODES = [
+  { id: "type-battle", name: "Type Battle" },
+  { id: "cs-quiz", name: "CS Quiz" },
+] as const;
 
 export type GameMode = (typeof GAME_MODES)[number]["id"];

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+﻿import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LOBBY_IDLE_MINUTES,
   RECONNECT_GRACE_SECONDS,
@@ -48,7 +48,7 @@ describe("RoomManager", () => {
   it("creates rooms, joins players, and reopens a slot when a player leaves", () => {
     const manager = new RoomManager({
       generateCode: () => "ABC234",
-      gameFactory: (events) => new TypeBattleGame(events, 1),
+      gameFactory: (_mode, events) => new TypeBattleGame(events, 1),
     });
     const created = manager.create(roomOptions, host, "socket-host");
     expect(created.code).toBe("ABC234");
@@ -137,7 +137,7 @@ describe("RoomManager", () => {
     vi.useFakeTimers();
     const manager = new RoomManager({
       generateCode: () => "ABC234",
-      gameFactory: (events) => new TypeBattleGame(events, 1),
+      gameFactory: (_mode, events) => new TypeBattleGame(events, 1),
     });
     manager.create(roomOptions, host, "socket-host");
     manager.join("ABC234", playerTwo, "socket-two");
@@ -163,7 +163,7 @@ describe("RoomManager", () => {
     vi.useFakeTimers();
     const manager = new RoomManager({
       generateCode: () => "ABC234",
-      gameFactory: (events) => new TypeBattleGame(events, 1),
+      gameFactory: (_mode, events) => new TypeBattleGame(events, 1),
     });
     manager.create(roomOptions, host, "socket-host");
     manager.join("ABC234", playerTwo, "socket-two");
@@ -203,7 +203,7 @@ describe("RoomManager", () => {
     };
     const manager = new RoomManager({
       generateCode: () => "ABC234",
-      gameFactory: (events) => new TypeBattleGame(events, 1),
+      gameFactory: (_mode, events) => new TypeBattleGame(events, 1),
       saveMatch: (input) => new MatchSaveService(rpcClient).save(input),
     });
     manager.create(roomOptions, host, "socket-host");

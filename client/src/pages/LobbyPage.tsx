@@ -95,7 +95,7 @@ export function LobbyPage() {
     return (
       <RoomMessage
         title="Joining room"
-        message={connectionError ?? "Connecting to the room…"}
+        message={connectionError ?? "Connecting to the room..."}
       />
     );
   }
@@ -167,7 +167,7 @@ export function LobbyPage() {
                 )}
               </div>
               <p className="text-sm text-slate-400">
-                Level {player.level} <span className="px-1">·</span>{" "}
+                Level {player.level} <span className="px-1">|</span>{" "}
                 {player.domain}
               </p>
             </li>

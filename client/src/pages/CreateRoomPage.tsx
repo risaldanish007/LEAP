@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   GAME_MODES,
   ROOM_SIZES,
@@ -8,10 +8,9 @@ import {
 } from "@leap/shared";
 import { useSocket } from "../socket/SocketProvider.js";
 
-const unavailableModes = ["CS Quiz", "Math Duel", "Code Battle"];
-
 export function CreateRoomPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const {
     socket,
     room,
@@ -21,6 +20,9 @@ export function CreateRoomPage() {
     clearSocketError,
   } = useSocket();
   const [size, setSize] = useState<(typeof ROOM_SIZES)[number]>(2);
+  const [mode, setMode] = useState<"type-battle" | "cs-quiz">(
+    searchParams.get("mode") === "cs-quiz" ? "cs-quiz" : "type-battle",
+  );
   const [timerSeconds, setTimerSeconds] =
     useState<(typeof TIMER_OPTIONS)[number]>(60);
   const [creating, setCreating] = useState(false);
@@ -39,11 +41,11 @@ export function CreateRoomPage() {
     if (createSentOnSocketId.current === socket.id) return;
 
     createSentOnSocketId.current = socket.id;
-    socket.emit(SOCKET_EVENTS.roomCreate, {
-      mode: GAME_MODES[0].id,
-      size,
-      timerSeconds,
-    });
+    if (mode === "cs-quiz") {
+      socket.emit(SOCKET_EVENTS.roomCreate, { mode, size, timerSeconds: null });
+    } else {
+      socket.emit(SOCKET_EVENTS.roomCreate, { mode, size, timerSeconds });
+    }
   }, [creating, connected, socket, room, size, timerSeconds]);
 
   function createRoom() {
@@ -71,21 +73,30 @@ export function CreateRoomPage() {
       <section className="mt-8">
         <h2 className="text-sm font-semibold text-slate-300">Game mode</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <ChoiceCard selected title={GAME_MODES[0].name} />
-          {unavailableModes.map((mode) => (
-            <ChoiceCard disabled key={mode} title={mode} />
+          {GAME_MODES.map((gameMode) => (
+            <ChoiceCard
+              key={gameMode.id}
+              selected={mode === gameMode.id}
+              title={gameMode.name}
+              onClick={() => setMode(gameMode.id)}
+            />
+          ))}
+          {["Math Duel", "Code Battle"].map((name) => (
+            <ChoiceCard disabled key={name} title={name} />
           ))}
         </div>
       </section>
 
-      <ChoiceGroup
-        className="mt-8"
-        label="Room size"
-        options={ROOM_SIZES}
-        renderLabel={(value) => `${value} players`}
-        selected={size}
-        onSelect={setSize}
-      />
+      {mode === "type-battle" && (
+        <ChoiceGroup
+          className="mt-8"
+          label="Room size"
+          options={ROOM_SIZES}
+          renderLabel={(value) => `${value} players`}
+          selected={size}
+          onSelect={setSize}
+        />
+      )}
       <ChoiceGroup
         className="mt-8"
         label="Timer"
@@ -102,11 +113,11 @@ export function CreateRoomPage() {
         onClick={createRoom}
         type="button"
       >
-        {creating ? "Creating room…" : "Create room"}
+        {creating ? "Creating room..." : "Create room"}
       </button>
       {!connected && !connectionError && (
         <p className="mt-3 text-sm text-slate-400">
-          Connecting to the room server…
+          Connecting to the room server...
         </p>
       )}
     </main>
@@ -117,10 +128,12 @@ function ChoiceCard({
   title,
   selected = false,
   disabled = false,
+  onClick,
 }: {
   title: string;
   selected?: boolean;
   disabled?: boolean;
+  onClick?: () => void;
 }) {
   return (
     <button
@@ -131,6 +144,7 @@ function ChoiceCard({
           : "border-slate-800 bg-slate-900 text-slate-500"
       } ${disabled ? "opacity-50" : ""}`}
       disabled={disabled}
+      onClick={onClick}
       type="button"
     >
       <span className="font-semibold">{title}</span>

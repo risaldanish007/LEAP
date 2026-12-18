@@ -11,7 +11,7 @@ const gameModes = ["Type Battle", "CS Quiz", "Math Duel", "Code Battle"];
 
 export function HomePage() {
   const { profile, session } = useAuth();
-  const [yourRank, setYourRank] = useState<string>("Loading…");
+  const [yourRank, setYourRank] = useState<string>("Loading...");
 
   useEffect(() => {
     if (!session) return;
@@ -99,21 +99,36 @@ export function HomePage() {
               </h2>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {gameModes.map((mode) => (
-                <button
-                  className="flex min-h-36 cursor-not-allowed flex-col items-start justify-between rounded-2xl border border-slate-800 bg-slate-900 p-5 text-left opacity-70"
-                  disabled
-                  key={mode}
-                  type="button"
-                >
-                  <span className="text-lg font-semibold text-white">
-                    {mode}
-                  </span>
-                  <span className="rounded-full border border-slate-700 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Coming soon
-                  </span>
-                </button>
-              ))}
+              {gameModes.map((mode) =>
+                mode === "CS Quiz" ? (
+                  <Link
+                    className="flex min-h-36 flex-col items-start justify-between rounded-2xl border border-cyan-500/40 bg-slate-900 p-5 text-left transition hover:border-cyan-300"
+                    key={mode}
+                    to="/rooms/create?mode=cs-quiz"
+                  >
+                    <span className="text-lg font-semibold text-white">
+                      {mode}
+                    </span>
+                    <span className="rounded-full border border-cyan-400/50 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-cyan-200">
+                      Play now
+                    </span>
+                  </Link>
+                ) : (
+                  <button
+                    className="flex min-h-36 cursor-not-allowed flex-col items-start justify-between rounded-2xl border border-slate-800 bg-slate-900 p-5 text-left opacity-70"
+                    disabled
+                    key={mode}
+                    type="button"
+                  >
+                    <span className="text-lg font-semibold text-white">
+                      {mode}
+                    </span>
+                    <span className="rounded-full border border-slate-700 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Coming soon
+                    </span>
+                  </button>
+                ),
+              )}
             </div>
           </section>
         </div>

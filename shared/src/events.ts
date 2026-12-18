@@ -5,6 +5,7 @@ import {
   ROOM_CODE_PATTERN,
   ROOM_SIZES,
   TIMER_OPTIONS,
+  QUIZ_MAX_ANSWER_LENGTH,
 } from "./constants.js";
 
 export const SOCKET_EVENTS = {
@@ -19,6 +20,11 @@ export const SOCKET_EVENTS = {
   gameCountdown: "game:countdown",
   gameText: "game:text",
   gameEnd: "game:end",
+  gameQuestion: "game:question",
+  gameAnswer: "game:answer",
+  gameAnswerResult: "game:answerResult",
+  gameRound: "game:round",
+  gameScores: "game:scores",
 } as const;
 
 const roomSizeSchema = z.union([
@@ -33,13 +39,22 @@ const timerSchema = z.union([
   z.literal(TIMER_OPTIONS[2]),
 ]);
 
-export const roomCreateSchema = z
-  .object({
-    mode: z.enum(GAME_MODES.map((mode) => mode.id) as ["type-battle"]),
-    size: roomSizeSchema,
-    timerSeconds: timerSchema,
-  })
-  .strict();
+export const roomCreateSchema = z.discriminatedUnion("mode", [
+  z
+    .object({
+      mode: z.literal("type-battle"),
+      size: roomSizeSchema,
+      timerSeconds: timerSchema,
+    })
+    .strict(),
+  z
+    .object({
+      mode: z.literal("cs-quiz"),
+      size: roomSizeSchema,
+      timerSeconds: z.null(),
+    })
+    .strict(),
+]);
 
 export const roomJoinSchema = z
   .object({
@@ -63,7 +78,7 @@ export const gameCountdownSchema = z
   .object({
     startsAt: z.number().int(),
     serverNow: z.number().int(),
-    durationSeconds: timerSchema,
+    durationSeconds: timerSchema.nullable(),
   })
   .strict();
 export const gameTextSchema = z
@@ -90,8 +105,8 @@ const gameEndResultSchema = z
   .object({
     userId: z.string().uuid(),
     username: z.string(),
-    correctChars: z.number().int().min(0),
-    wpm: z.number().min(0),
+    score: z.number().int().min(0),
+    wpm: z.number().min(0).nullable(),
     placement: z.number().int().min(1),
     forfeited: z.boolean(),
   })
@@ -119,6 +134,53 @@ export const gameEndSchema = z.discriminatedUnion("xpSaved", [
     .strict(),
 ]);
 
+export const gameQuestionSchema = z
+  .object({
+    questionNumber: z.number().int().min(1),
+    text: z.string().min(1),
+    difficulty: z.enum(["easy", "medium", "hard"]),
+    points: z.number().int().min(1),
+    endsAt: z.number().int(),
+    serverNow: z.number().int(),
+  })
+  .strict();
+export const gameAnswerSchema = z
+  .object({
+    text: z
+      .string()
+      .min(1)
+      .max(QUIZ_MAX_ANSWER_LENGTH)
+      .refine((text) => text.trim().length > 0, "Answer cannot be empty."),
+  })
+  .strict();
+export const gameAnswerResultSchema = z
+  .object({
+    correct: z.literal(false),
+    lockedUntil: z.number().int(),
+  })
+  .strict();
+export const gameRoundSchema = z
+  .object({
+    winnerId: z.string().uuid().nullable(),
+    answer: z.string().min(1),
+    pointsAwarded: z.number().int().min(0),
+    scores: z.array(
+      z
+        .object({ userId: z.string().uuid(), points: z.number().int().min(0) })
+        .strict(),
+    ),
+    nextAt: z.number().int(),
+  })
+  .strict();
+export const gameScoresSchema = z
+  .object({
+    players: z.array(
+      z
+        .object({ userId: z.string().uuid(), points: z.number().int().min(0) })
+        .strict(),
+    ),
+  })
+  .strict();
 export const matchEndReasonSchema = z.enum([
   "completed",
   "forfeit",
@@ -137,9 +199,9 @@ export const roomPlayerSchema = z.object({
 export const roomStateSchema = z.object({
   code: z.string().regex(ROOM_CODE_PATTERN),
   hostId: z.string().uuid(),
-  mode: z.enum(GAME_MODES.map((mode) => mode.id) as ["type-battle"]),
+  mode: z.enum(GAME_MODES.map((mode) => mode.id) as ["type-battle", "cs-quiz"]),
   size: roomSizeSchema,
-  timerSeconds: timerSchema,
+  timerSeconds: timerSchema.nullable(),
   status: z.enum(["lobby", "countdown", "playing", "results"]),
   players: z.array(roomPlayerSchema),
 });
@@ -171,6 +233,11 @@ export type GameCountdown = z.infer<typeof gameCountdownSchema>;
 export type GameText = z.infer<typeof gameTextSchema>;
 export type GameProgress = z.infer<typeof gameProgressSchema>;
 export type GameEnd = z.infer<typeof gameEndSchema>;
+export type GameQuestion = z.infer<typeof gameQuestionSchema>;
+export type GameAnswer = z.infer<typeof gameAnswerSchema>;
+export type GameAnswerResult = z.infer<typeof gameAnswerResultSchema>;
+export type GameRound = z.infer<typeof gameRoundSchema>;
+export type GameScores = z.infer<typeof gameScoresSchema>;
 export type MatchEndReason = z.infer<typeof matchEndReasonSchema>;
 export type RoomPlayer = z.infer<typeof roomPlayerSchema>;
 export type RoomState = z.infer<typeof roomStateSchema>;
@@ -184,6 +251,7 @@ export interface ClientToServerEvents {
   "room:start": (payload: Record<string, never>) => void;
   "room:rematch": (payload: Record<string, never>) => void;
   "game:progress": (payload: GameProgressRequest) => void;
+  "game:answer": (payload: GameAnswer) => void;
 }
 
 export interface ServerToClientEvents {
@@ -193,4 +261,8 @@ export interface ServerToClientEvents {
   "game:text": (payload: GameText) => void;
   "game:progress": (payload: GameProgress) => void;
   "game:end": (payload: GameEnd) => void;
+  "game:question": (payload: GameQuestion) => void;
+  "game:answerResult": (payload: GameAnswerResult) => void;
+  "game:round": (payload: GameRound) => void;
+  "game:scores": (payload: GameScores) => void;
 }
