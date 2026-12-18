@@ -159,11 +159,13 @@ Required at signup (no skip). Stored as a fixed ID, displayed with a friendly na
 
 | Board   | Phase | Shows                                                  |
 | ------- | ----- | ------------------------------------------------------ |
-| Global  | 1     | Top 50, plus the player's own rank if outside it       |
+| Global  | 1     | Top 50 players with XP above 0, plus the player's own rank and entry |
 | Domain  | 2     | Players in the chosen domain (dropdown to view others) |
 | Friends | 3     | You and your accepted friends                          |
 
 Per-mode and weekly boards are stretch goals.
+
+The global board sorts by XP descending, then profile creation time ascending, then profile ID ascending for a stable order. A player with 0 XP is not ranked; their own entry has a null rank until they earn XP. The board exposes only username, domain, level, title, XP, and rank.
 
 ## 10. Friends (Phase 3)
 

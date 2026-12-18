@@ -7,10 +7,18 @@ import {
 import { requireAuth } from "../lib/auth.js";
 import { checkDomainChange } from "../lib/domainChange.js";
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
+import {
+  handleLeaderboardRequest,
+  leaderboardRateLimit,
+} from "./leaderboard.js";
 
 export const profileRouter = Router();
 
 profileRouter.use(requireAuth);
+
+profileRouter.get("/leaderboard", leaderboardRateLimit, (request, response) => {
+  void handleLeaderboardRequest(request, response);
+});
 
 profileRouter.get("/me", async (_request, response) => {
   const userId = response.locals.userId as string;

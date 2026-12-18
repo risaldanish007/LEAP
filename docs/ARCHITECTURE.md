@@ -114,6 +114,8 @@ Rules for events:
 
 Index on `(domain, xp desc)` and on `xp desc`.
 
+`GET /api/leaderboard` is authenticated, validated, and rate-limited. The server reads profiles with the service-role client, selects only the fields needed for the public board, and returns the top 50 profiles with XP above 0 plus the requesting player's entry and rank. Rank uses the same XP, `created_at`, then `id` ordering as the board. The player's entry is never cached; only the top list may be cached briefly. The existing XP index supports this query, so no leaderboard migration is required.
+
 **matches**
 
 | Column             | Notes                                        |
@@ -169,7 +171,7 @@ After a match ends, the server calls the service-role-only `award_match_results(
 
 ## 9. Client structure
 
-- Pages: Login, Domain onboarding, Home, Lobby, Game, Results, Leaderboard, Profile.
+- Pages: Login, Domain onboarding, Home, Lobby, Game, Results, Leaderboard, Profile. The authenticated Leaderboard page shows the global top 50, highlights the current player, and pins their entry below the list when outside the top 50. Home shows the current player's rank using the same API.
 - One shared socket hook that connects after login and exposes the latest `room:state`.
 - The Game page renders a mode-specific component: `TypeBattleView`, `CsQuizView` (later `MathDuelView`, `CodeBattleView`).
 - A reusable `LeaderBar` component is shared by Type Battle and Math Duel.

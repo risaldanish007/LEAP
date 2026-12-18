@@ -1,14 +1,34 @@
+import { useEffect, useState } from "react";
 import { DOMAINS, titleForLevel } from "@leap/shared";
 import { Hero } from "../components/Hero.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { HeroActions } from "../components/HeroActions.js";
 import { Link } from "react-router-dom";
 import { XpProgress } from "../components/XpProgress.js";
+import { getLeaderboard } from "../lib/api.js";
 
 const gameModes = ["Type Battle", "CS Quiz", "Math Duel", "Code Battle"];
 
 export function HomePage() {
-  const { profile } = useAuth();
+  const { profile, session } = useAuth();
+  const [yourRank, setYourRank] = useState<string>("Loading…");
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    void getLeaderboard(session.access_token)
+      .then(({ me }) => {
+        if (!active) return;
+        setYourRank(me?.rank ? `#${me.rank}` : "Unranked");
+      })
+      .catch(() => {
+        if (active) setYourRank("Unavailable");
+      });
+    return () => {
+      active = false;
+    };
+  }, [session]);
+
   if (!profile) return null;
   const domain = DOMAINS.find((item) => item.id === profile.domain);
 
@@ -38,6 +58,18 @@ export function HomePage() {
               <Stat label="XP" value={profile.xp.toLocaleString()} />
             </div>
             <XpProgress xp={profile.xp} level={profile.level} />
+            <p className="mt-3 text-sm text-slate-400">
+              Your rank:{" "}
+              <Link
+                className="font-semibold text-cyan-300 hover:text-cyan-200"
+                to="/leaderboard"
+              >
+                {yourRank}
+              </Link>
+              {profile.xp === 0 && (
+                <span className="ml-2">Play a match to get ranked.</span>
+              )}
+            </p>
             <div className="mt-7 flex flex-wrap gap-3">
               <Link
                 className="rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200"

@@ -1,4 +1,4 @@
-import type { Profile } from "@leap/shared";
+import type { LeaderboardResponse, Profile } from "@leap/shared";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
 
@@ -30,4 +30,10 @@ export async function apiRequest<T>(
 
 export async function getMyProfile(token: string): Promise<Profile | null> {
   return apiRequest<Profile | null>("/me", token);
+}
+
+export async function getLeaderboard(
+  token: string,
+): Promise<LeaderboardResponse> {
+  return apiRequest<LeaderboardResponse>("/leaderboard", token);
 }
