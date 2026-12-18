@@ -4,12 +4,14 @@ import {
   RECONNECT_GRACE_SECONDS,
   type RoomCreatePayload,
 } from "@leap/shared";
+import { gameEndSchema } from "@leap/shared";
 import {
   RoomManager,
   RoomManagerError,
   type RoomIdentity,
 } from "./RoomManager.js";
 import { TypeBattleGame } from "../games/typeBattle.js";
+import { MatchSaveService, type MatchRpcClient } from "../games/saveMatch.js";
 
 const roomOptions: RoomCreatePayload = {
   mode: "type-battle",
@@ -131,7 +133,7 @@ describe("RoomManager", () => {
     );
   });
 
-  it("allows only the host to start and returns the room to the lobby", () => {
+  it("allows only the host to start and transitions through the game states", async () => {
     vi.useFakeTimers();
     const manager = new RoomManager({
       generateCode: () => "ABC234",
@@ -150,14 +152,14 @@ describe("RoomManager", () => {
     const result = manager.start(host.userId);
     expect(result.status).toBe("countdown");
     expect(statusChanges).toEqual(["countdown"]);
-    vi.advanceTimersByTime(3_100);
+    await vi.advanceTimersByTimeAsync(3_100);
     expect(manager.getRoom("ABC234")?.status).toBe("playing");
-    vi.advanceTimersByTime(60_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(manager.getRoom("ABC234")?.status).toBe("results");
     expect(statusChanges).toEqual(["countdown", "playing", "results"]);
   });
 
-  it("allows any player to rematch and makes repeated lobby requests no-ops", () => {
+  it("allows any player to rematch and makes repeated lobby requests no-ops", async () => {
     vi.useFakeTimers();
     const manager = new RoomManager({
       generateCode: () => "ABC234",
@@ -175,7 +177,7 @@ describe("RoomManager", () => {
       notifications.push(manager.getRoom(code)?.status ?? "closed"),
     );
     manager.start(host.userId);
-    vi.advanceTimersByTime(63_100);
+    await vi.advanceTimersByTimeAsync(63_100);
     expect(manager.getRoom("ABC234")?.status).toBe("results");
 
     const beforeRematchNotifications = notifications.length;
@@ -188,6 +190,47 @@ describe("RoomManager", () => {
     expect(manager.rematch(playerTwo.userId)).toEqual(lobbyState);
     expect(manager.rematch(playerTwo.userId)).toEqual(lobbyState);
     expect(notifications).toHaveLength(beforeRematchNotifications + 1);
+  });
+
+  it("ends the game with no XP fields after all database attempts fail", async () => {
+    vi.useFakeTimers();
+    const rpcCalls: string[] = [];
+    const rpcClient: MatchRpcClient = {
+      rpc: async () => {
+        rpcCalls.push("attempt");
+        return { data: null, error: { message: "database unavailable" } };
+      },
+    };
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: (events) => new TypeBattleGame(events, 1),
+      saveMatch: (input) => new MatchSaveService(rpcClient).save(input),
+    });
+    manager.create(roomOptions, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+    const gameEvents: unknown[] = [];
+    manager.subscribeGame((event) => {
+      if (event.type === "room" && event.event === "game:end") {
+        gameEvents.push(event.payload);
+      }
+    });
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      manager.start(host.userId);
+      await vi.advanceTimersByTimeAsync(63_500);
+      expect(rpcCalls).toHaveLength(3);
+      expect(gameEvents).toHaveLength(1);
+      expect(gameEndSchema.safeParse(gameEvents[0])).toMatchObject({
+        success: true,
+      });
+      expect(gameEvents[0]).toMatchObject({ xpSaved: false });
+      expect(JSON.stringify(gameEvents[0])).not.toContain("xpAwarded");
+      expect(JSON.stringify(gameEvents[0])).not.toContain("totalXp");
+      expect(JSON.stringify(gameEvents[0])).not.toContain("levelAfter");
+      expect(manager.getRoom("ABC234")?.status).toBe("results");
+    } finally {
+      errorLog.mockRestore();
+    }
   });
 
   it("keeps a disconnected seat when the player reconnects within the grace period", () => {

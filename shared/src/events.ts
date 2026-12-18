@@ -86,22 +86,44 @@ export const gameProgressSchema = z
     leaderId: z.string().uuid().nullable(),
   })
   .strict();
-export const gameEndSchema = z
+const gameEndResultSchema = z
   .object({
-    results: z.array(
-      z
-        .object({
-          userId: z.string().uuid(),
-          username: z.string(),
-          correctChars: z.number().int().min(0),
-          wpm: z.number().min(0),
-          placement: z.number().int().min(1),
-          forfeited: z.boolean(),
-        })
-        .strict(),
-    ),
+    userId: z.string().uuid(),
+    username: z.string(),
+    correctChars: z.number().int().min(0),
+    wpm: z.number().min(0),
+    placement: z.number().int().min(1),
+    forfeited: z.boolean(),
   })
   .strict();
+
+export const gameEndSchema = z.discriminatedUnion("xpSaved", [
+  z
+    .object({
+      xpSaved: z.literal(true),
+      results: z.array(
+        gameEndResultSchema.extend({
+          xpAwarded: z.number().int().min(0),
+          totalXp: z.number().int().min(0),
+          levelBefore: z.number().int().min(1),
+          levelAfter: z.number().int().min(1),
+        }),
+      ),
+    })
+    .strict(),
+  z
+    .object({
+      xpSaved: z.literal(false),
+      results: z.array(gameEndResultSchema),
+    })
+    .strict(),
+]);
+
+export const matchEndReasonSchema = z.enum([
+  "completed",
+  "forfeit",
+  "default_win",
+]);
 
 export const roomPlayerSchema = z.object({
   userId: z.string().uuid(),
@@ -149,6 +171,7 @@ export type GameCountdown = z.infer<typeof gameCountdownSchema>;
 export type GameText = z.infer<typeof gameTextSchema>;
 export type GameProgress = z.infer<typeof gameProgressSchema>;
 export type GameEnd = z.infer<typeof gameEndSchema>;
+export type MatchEndReason = z.infer<typeof matchEndReasonSchema>;
 export type RoomPlayer = z.infer<typeof roomPlayerSchema>;
 export type RoomState = z.infer<typeof roomStateSchema>;
 export type SocketErrorCode = z.infer<typeof socketErrorCodeSchema>;

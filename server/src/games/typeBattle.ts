@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   GAME_COUNTDOWN_SECONDS,
   GAME_PROGRESS_THROTTLE_MS,
@@ -6,6 +6,7 @@ import {
   TYPE_BATTLE_TEXT_CHUNK_WORDS,
   type GameProgress,
   type GameText,
+  type MatchEndReason,
   type TimerOptions,
 } from "@leap/shared";
 import type { Game, GameEvents, GamePlayer, GameResult } from "./Game.js";
@@ -22,6 +23,7 @@ interface ProgressEntry {
 }
 
 export class TypeBattleGame implements Game {
+  readonly matchId: string;
   private readonly events: GameEvents;
   private readonly seed: number;
   private readonly players = new Map<string, GamePlayer>();
@@ -40,6 +42,7 @@ export class TypeBattleGame implements Game {
   constructor(events: GameEvents, seed = randomBytes(4).readUInt32LE()) {
     this.events = events;
     this.seed = seed >>> 0;
+    this.matchId = randomUUID();
   }
 
   start(
@@ -74,7 +77,7 @@ export class TypeBattleGame implements Game {
     const entry = this.progress.get(playerId)!;
     const now = Date.now();
     if (now >= this.endsAt) {
-      this.finish();
+      this.finish("completed");
       return;
     }
     const elapsedSeconds = Math.max(0, (now - this.startsAt) / 1000);
@@ -105,7 +108,7 @@ export class TypeBattleGame implements Game {
       for (const playerId of this.players.keys()) this.sendNextChunk(playerId);
     }
     if (this.pendingProgress) this.flushProgress(nowMs);
-    if (this.started && nowMs >= this.endsAt) this.finish();
+    if (this.started && nowMs >= this.endsAt) this.finish("completed");
   }
 
   getView(playerId: string): {
@@ -142,17 +145,14 @@ export class TypeBattleGame implements Game {
 
   forfeit(playerId: string): void {
     const entry = this.progress.get(playerId);
-    if (!entry || entry.forfeited) return;
+    if (!entry || entry.forfeited || this.finished) return;
     entry.forfeited = true;
-    if (this.finished) {
-      this.events.room("game:end", { results: this.buildResults() });
-      return;
-    }
     const remaining = [...this.progress.values()].filter(
       (player) => !player.forfeited,
     );
-    if (remaining.length <= 1) this.finish();
-    else {
+    if (remaining.length <= 1) {
+      this.finish(remaining.length === 1 ? "default_win" : "forfeit");
+    } else {
       this.pendingProgress = true;
       this.flushProgress(Date.now());
     }
@@ -214,11 +214,10 @@ export class TypeBattleGame implements Game {
     this.events.room("game:progress", payload);
   }
 
-  private finish(): void {
+  private finish(endReason: MatchEndReason): void {
     if (this.finished) return;
     this.finished = true;
-    this.events.status("results");
-    this.events.room("game:end", { results: this.buildResults() });
+    this.events.end(this.buildResults(), endReason);
   }
 
   private buildResults(): GameResult[] {

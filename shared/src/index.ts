@@ -4,6 +4,7 @@ import { domainIdSchema, type DomainId } from "./domains.js";
 export * from "./constants.js";
 export * from "./domains.js";
 export * from "./events.js";
+export * from "./progression.js";
 
 export function createGreeting(name: string): string {
   return `Hello from LEAP ${name}`;

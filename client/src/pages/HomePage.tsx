@@ -1,17 +1,11 @@
-import { DOMAINS } from "@leap/shared";
+import { DOMAINS, titleForLevel } from "@leap/shared";
 import { Hero } from "../components/Hero.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { HeroActions } from "../components/HeroActions.js";
 import { Link } from "react-router-dom";
+import { XpProgress } from "../components/XpProgress.js";
 
 const gameModes = ["Type Battle", "CS Quiz", "Math Duel", "Code Battle"];
-
-export function getPlayerTitle(level: number): string {
-  if (level >= 20) return "Legend";
-  if (level >= 10) return "Veteran";
-  if (level >= 5) return "Challenger";
-  return "Rookie";
-}
 
 export function HomePage() {
   const { profile } = useAuth();
@@ -38,11 +32,12 @@ export function HomePage() {
               Your profile is ready. More arena features will appear here.
             </p>
             <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Stat label="Title" value={getPlayerTitle(profile.level)} />
+              <Stat label="Title" value={titleForLevel(profile.level)} />
               <Stat label="Domain" value={domain?.name ?? profile.domain} />
               <Stat label="Level" value={String(profile.level)} />
               <Stat label="XP" value={profile.xp.toLocaleString()} />
             </div>
+            <XpProgress xp={profile.xp} level={profile.level} />
             <div className="mt-7 flex flex-wrap gap-3">
               <Link
                 className="rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200"

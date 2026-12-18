@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { GameEvents, GamePlayer } from "./Game.js";
+import type { GameEvents, GamePlayer, GameResult } from "./Game.js";
 import { TypeBattleGame } from "./typeBattle.js";
 
 const players: GamePlayer[] = [
@@ -24,6 +24,7 @@ function setup(timerSeconds: 30 | 60 | 120 = 30, seed = 123) {
     payload: { startIndex: number; text: string };
   }> = [];
   const statuses: string[] = [];
+  const ended: Array<{ results: GameResult[]; reason: string }> = [];
   const events: GameEvents = {
     room: (event, payload) => roomEvents.push({ event, payload }),
     player: (userId, _event, payload) =>
@@ -32,13 +33,14 @@ function setup(timerSeconds: 30 | 60 | 120 = 30, seed = 123) {
         payload: payload as { startIndex: number; text: string },
       }),
     status: (status) => statuses.push(status),
+    end: (results, reason) => ended.push({ results, reason }),
   };
   const game = new TypeBattleGame(events, seed);
   const startAt = Date.now() + 3000;
   game.start(players, { timerSeconds }, startAt);
   vi.setSystemTime(startAt);
   game.tick(startAt);
-  return { game, roomEvents, playerEvents, statuses, startAt };
+  return { game, roomEvents, playerEvents, statuses, ended, startAt };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -126,13 +128,14 @@ describe("TypeBattleGame", () => {
 
   it("awards the remaining player the default win after a forfeit", () => {
     vi.useFakeTimers();
-    const { game, roomEvents } = setup();
+    const { game, ended } = setup();
     game.forfeit(players[1].userId);
     expect(game.isFinished()).toBe(true);
     expect(game.getResults().map((row) => row.placement)).toEqual([1, 2]);
     expect(game.getResults()[0].forfeited).toBe(false);
     expect(game.getResults()[1].forfeited).toBe(true);
-    expect(roomEvents.some((item) => item.event === "game:end")).toBe(true);
+    expect(ended).toHaveLength(1);
+    expect(ended[0].reason).toBe("default_win");
   });
 
   it("ends when the selected duration expires", () => {
@@ -142,5 +145,6 @@ describe("TypeBattleGame", () => {
     vi.advanceTimersByTime(30_000);
     clearInterval(gameLoop);
     expect(timed.game.isFinished()).toBe(true);
+    expect(timed.ended[0].reason).toBe("completed");
   });
 });

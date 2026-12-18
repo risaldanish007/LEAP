@@ -43,7 +43,7 @@ const SocketContext = createContext<SocketContextValue | null>(null);
 const serverUrl = import.meta.env.VITE_SERVER_URL ?? "http://localhost:3000";
 
 export function SocketProvider({ children }: { children: ReactNode }) {
-  const { session, profile } = useAuth();
+  const { session, profile, refreshProfile } = useAuth();
   const accessToken = session?.access_token;
   const hasProfile = Boolean(profile);
   const [socket, setSocket] = useState<LeapSocket | null>(null);
@@ -137,7 +137,17 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       });
     });
     nextSocket.on(SOCKET_EVENTS.gameProgress, setGameProgress);
-    nextSocket.on(SOCKET_EVENTS.gameEnd, setGameEnd);
+    nextSocket.on(SOCKET_EVENTS.gameEnd, (result) => {
+      setGameEnd(result);
+      if (result.xpSaved) {
+        void refreshProfile().catch((error: unknown) => {
+          console.error(
+            "Could not refresh the player profile after the match.",
+            error,
+          );
+        });
+      }
+    });
     nextSocket.on(SOCKET_EVENTS.error, (error) => {
       setSocketError(error);
       if (error.code === "ROOM_ENDED") setRoom(null);
@@ -149,7 +159,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       if (nextSocket.id) lastSocketId.current = nextSocket.id;
       nextSocket.disconnect();
     };
-  }, [accessToken, hasProfile]);
+  }, [accessToken, hasProfile, refreshProfile]);
 
   const clearSocketError = useCallback(() => setSocketError(null), []);
   const clearRoom = useCallback(() => setRoom(null), []);

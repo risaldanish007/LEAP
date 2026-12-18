@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { roomJoinSchema, SOCKET_EVENTS } from "@leap/shared";
+import { roomJoinSchema, SOCKET_EVENTS, type GameEnd } from "@leap/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import { useSocket } from "../socket/SocketProvider.js";
 import { LeaderBar } from "../components/LeaderBar.js";
+import { titleForLevel } from "@leap/shared";
 
 export function GamePage() {
   return <TypeBattleView />;
@@ -163,11 +164,11 @@ function TypeBattleView() {
     activeRoom.status !== "countdown" &&
     activeRoom.status !== "playing"
   ) {
-    const results = gameEnd?.results ?? [];
     return (
       <Results
         code={activeRoom.code}
-        results={results}
+        gameEnd={gameEnd}
+        userId={session?.user.id ?? ""}
         onBackToLobby={() => {
           requestedResultsReset.current = true;
           socket?.emit(SOCKET_EVENTS.roomRematch, {});
@@ -301,41 +302,63 @@ function TypeBattleView() {
 
 function Results({
   code,
-  results,
+  gameEnd,
+  userId,
   onBackToLobby,
 }: {
   code: string;
-  results: Array<{
-    userId: string;
-    username: string;
-    correctChars: number;
-    wpm: number;
-    placement: number;
-    forfeited: boolean;
-  }>;
+  gameEnd: GameEnd;
+  userId: string;
   onBackToLobby: () => void;
 }) {
+  const savedResults = gameEnd.xpSaved ? gameEnd.results : [];
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-5 pb-12 pt-24 sm:px-10">
       <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
         Type Battle · Room {code}
       </p>
       <h1 className="mt-2 text-4xl font-bold text-white">Results</h1>
+      {!gameEnd.xpSaved && (
+        <p className="mt-5 rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-sm text-amber-100">
+          XP could not be saved for this match
+        </p>
+      )}
       <ol className="mt-8 divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-slate-900/80 px-5">
-        {results.map((result) => (
-          <li
-            className="flex flex-wrap items-center justify-between gap-3 py-4"
-            key={result.userId}
-          >
-            <span className="font-semibold text-white">
-              #{result.placement} {result.username}
-              {result.forfeited ? " · Forfeited" : ""}
-            </span>
-            <span className="text-sm text-slate-300">
-              {result.correctChars} chars · {result.wpm} WPM
-            </span>
-          </li>
-        ))}
+        {gameEnd.results.map((result) => {
+          const saved = savedResults.find(
+            (player) => player.userId === result.userId,
+          );
+          return (
+            <li
+              className="flex flex-wrap items-center justify-between gap-3 py-4"
+              key={result.userId}
+            >
+              <span className="font-semibold text-white">
+                #{result.placement} {result.username}
+                {result.forfeited ? " · Forfeited" : ""}
+              </span>
+              <span className="text-sm text-slate-300">
+                {result.correctChars} chars · {result.wpm} WPM
+              </span>
+              {saved && (
+                <div className="w-full text-sm text-emerald-200">
+                  +{saved.xpAwarded} XP
+                  {result.userId === userId && (
+                    <div className="mt-1 text-slate-300">
+                      Total: {saved.totalXp.toLocaleString()} XP · Level{" "}
+                      {saved.levelAfter} · {titleForLevel(saved.levelAfter)}
+                      {saved.levelAfter > saved.levelBefore && (
+                        <p className="mt-2 font-bold text-amber-200">
+                          Level up!
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ol>
       <button
         className="mt-7 rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200"

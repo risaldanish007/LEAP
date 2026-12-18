@@ -11,8 +11,16 @@ import {
   type RoomPlayer,
   type RoomState,
   type SocketErrorCode,
+  type GameEnd,
+  type MatchEndReason,
 } from "@leap/shared";
 import type { Game, GameEvents, GameFactory } from "../games/Game.js";
+import type { GameResult } from "../games/Game.js";
+import {
+  createMatchFinalizer,
+  type MatchSaveInput,
+  type MatchSaveOutcome,
+} from "../games/saveMatch.js";
 
 export interface RoomIdentity {
   userId: string;
@@ -44,6 +52,7 @@ interface RoomManagerOptions {
   generateCode?: () => string;
   now?: () => number;
   gameFactory?: GameFactory;
+  saveMatch?: (input: MatchSaveInput) => Promise<MatchSaveOutcome>;
 }
 
 export type RoomGameEvent =
@@ -78,6 +87,9 @@ export class RoomManager {
   private readonly generateCode: () => string;
   private readonly now: () => number;
   private readonly gameFactory: GameFactory;
+  private readonly saveMatch: (
+    input: MatchSaveInput,
+  ) => Promise<MatchSaveOutcome>;
   private readonly gameListeners = new Set<(event: RoomGameEvent) => void>();
 
   constructor(options: RoomManagerOptions = {}) {
@@ -88,6 +100,8 @@ export class RoomManager {
       (() => {
         throw new Error("No game factory has been registered.");
       });
+    this.saveMatch =
+      options.saveMatch ?? (async () => ({ xpSaved: false, players: [] }));
   }
 
   subscribeGame(listener: (event: RoomGameEvent) => void): () => void {
@@ -199,6 +213,17 @@ export class RoomManager {
 
     room.status = "countdown";
     this.notify(room.code);
+    const playersAtStart = room.players.map(
+      ({ userId, username, level, domain }) => ({
+        userId,
+        username,
+        level,
+        domain,
+      }),
+    );
+    const finalizeOnce = createMatchFinalizer(this.saveMatch);
+    let finalized = false;
+    const gameReference: { current: Game | null } = { current: null };
     const events: GameEvents = {
       room: (event, payload) =>
         this.emitGame({ type: "room", code: room.code, event, payload }),
@@ -211,20 +236,49 @@ export class RoomManager {
           payload,
         }),
       status: (status) => {
+        if (status === "results") return;
         room.status = status;
         this.notify(room.code);
       },
+      end: (results, endReason) => {
+        if (finalized) return;
+        const currentGame = gameReference.current;
+        if (!currentGame)
+          throw new Error("Game ended before it was initialized.");
+        const participantSnapshot = Object.freeze(
+          results.map((result) => Object.freeze({ ...result })),
+        );
+        const matchSnapshot: MatchSaveInput = Object.freeze({
+          matchId: currentGame.matchId,
+          mode: room.mode,
+          roomSize: room.size,
+          durationSeconds: room.timerSeconds,
+          endReason: endReason satisfies MatchEndReason,
+          endedAt: new Date(this.now()).toISOString(),
+          playerCountAtStart: playersAtStart.length,
+          players: participantSnapshot,
+        });
+        finalized = true;
+        void finalizeOnce(matchSnapshot)
+          .then((outcome) =>
+            this.publishGameEnd(room, participantSnapshot, outcome),
+          )
+          .catch((error: unknown) => {
+            console.error("Could not finalize the match results.", error);
+            this.publishGameEnd(room, participantSnapshot, {
+              xpSaved: false,
+              players: [],
+            });
+          });
+      },
     };
     // TODO: Register future game modes through the same mode-agnostic Game port.
-    room.game = this.gameFactory(events);
+    const game = this.gameFactory(events);
+    gameReference.current = game;
+    room.game = game;
     const startsAt = this.now() + GAME_COUNTDOWN_SECONDS * 1000;
     room.game.start(
-      room.players.map(({ userId, username, level, domain }) => ({
-        userId,
-        username,
-        level,
-        domain,
-      })),
+      playersAtStart,
       { timerSeconds: room.timerSeconds },
       startsAt,
     );
@@ -465,6 +519,43 @@ export class RoomManager {
 
   private emitGame(event: RoomGameEvent): void {
     for (const listener of this.gameListeners) listener(event);
+  }
+
+  private publishGameEnd(
+    room: ManagedRoom,
+    results: readonly GameResult[],
+    outcome: MatchSaveOutcome,
+  ): void {
+    const savedByPlayer = new Map(
+      outcome.players.map((player) => [player.userId, player]),
+    );
+    const baseResults = results.map((result) => ({ ...result }));
+    const payload: GameEnd = outcome.xpSaved
+      ? {
+          xpSaved: true,
+          results: baseResults.map((result) => {
+            const saved = savedByPlayer.get(result.userId);
+            if (!saved) {
+              throw new Error(`No saved XP result for ${result.userId}.`);
+            }
+            return {
+              ...result,
+              xpAwarded: saved.xpAwarded,
+              totalXp: saved.totalXp,
+              levelBefore: saved.levelBefore,
+              levelAfter: saved.levelAfter,
+            };
+          }),
+        }
+      : { xpSaved: false, results: baseResults };
+    room.status = "results";
+    this.notify(room.code);
+    this.emitGame({
+      type: "room",
+      code: room.code,
+      event: "game:end",
+      payload,
+    });
   }
 }
 

@@ -1,4 +1,5 @@
 import type { RoomPlayer, TimerOptions } from "@leap/shared";
+import type { MatchEndReason } from "@leap/shared";
 
 export type GamePlayer = Pick<
   RoomPlayer,
@@ -14,15 +15,14 @@ export interface GameResult {
 }
 
 export interface GameEvents {
-  room(
-    event: "game:countdown" | "game:progress" | "game:end",
-    payload: unknown,
-  ): void;
+  room(event: "game:countdown" | "game:progress", payload: unknown): void;
   player(userId: string, event: "game:text", payload: unknown): void;
   status(status: "countdown" | "playing" | "results"): void;
+  end(results: GameResult[], endReason: MatchEndReason): void;
 }
 
 export interface Game {
+  readonly matchId: string;
   start(
     players: GamePlayer[],
     options: { timerSeconds: TimerOptions },

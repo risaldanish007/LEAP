@@ -4,11 +4,12 @@ import {
   DOMAINS,
   type DomainId,
   type Profile,
+  titleForLevel,
 } from "@leap/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import { DomainPicker } from "../components/DomainPicker.js";
 import { apiRequest } from "../lib/api.js";
-import { getPlayerTitle } from "./HomePage.js";
+import { XpProgress } from "../components/XpProgress.js";
 
 function dateLabel(date: string): string {
   return new Date(date).toLocaleDateString(undefined, {
@@ -76,7 +77,7 @@ export function ProfilePage() {
         {activeProfile.username}
       </h1>
       <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Info label="Title" value={getPlayerTitle(activeProfile.level)} />
+        <Info label="Title" value={titleForLevel(activeProfile.level)} />
         <Info
           label="Domain"
           value={selectedDomain?.name ?? activeProfile.domain}
@@ -84,6 +85,7 @@ export function ProfilePage() {
         <Info label="Level" value={String(activeProfile.level)} />
         <Info label="XP" value={activeProfile.xp.toLocaleString()} />
       </div>
+      <XpProgress xp={activeProfile.xp} level={activeProfile.level} />
       <div className="mt-10 border-t border-slate-800 pt-8">
         <h2 className="text-xl font-bold text-white">Change your domain</h2>
         <p className="mt-2 text-sm text-slate-400">

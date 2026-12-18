@@ -21,17 +21,17 @@ Build phases are in `AGENTS.md`. Phase 1 builds Type Battle first, then CS Quiz.
 
 ### Edge cases
 
-| Situation | Rule |
-|---|---|
+| Situation                        | Rule                                                                         |
+| -------------------------------- | ---------------------------------------------------------------------------- |
 | Host leaves (lobby or mid-match) | Host role passes to the player who joined next. Room closes only when empty. |
-| Player leaves lobby | Slot reopens, invite code still works. |
-| Idle lobby | Closes after 15 minutes of no activity. |
-| Player disconnects mid-match | 30-second window to reconnect and resume. After that they forfeit. |
-| Forfeit | Ranked last, participation XP only, no placement bonus. |
-| Only one player left in a match | Remaining player wins by default, with **no** XP bonus (anti-farming). |
-| 2-player match and one forfeits | Match ends immediately. |
-| Same user opens a second tab | Reject with "already in a room". |
-| Server restarts, room gone | Client shows "Room ended". |
+| Player leaves lobby              | Slot reopens, invite code still works.                                       |
+| Idle lobby                       | Closes after 15 minutes of no activity.                                      |
+| Player disconnects mid-match     | 30-second window to reconnect and resume. After that they forfeit.           |
+| Forfeit                          | Ranked last, participation XP only, no placement bonus.                      |
+| Only one player left in a match  | Remaining player wins by default, with **no** XP bonus (anti-farming).       |
+| 2-player match and one forfeits  | Match ends immediately.                                                      |
+| Same user opens a second tab     | Reject with "already in a room".                                             |
+| Server restarts, room gone       | Client shows "Room ended".                                                   |
 
 ### Time sync
 
@@ -91,27 +91,44 @@ Krillion-style buzzer, but with common IT general knowledge instead of rare answ
 Match points decide placement inside a game. **XP** is account-wide and comes from placement, so it is comparable across modes.
 
 ```
-XP = (participation + placement_bonus + mode_bonus) x duration_mult x size_mult
+xpWithBonus = round((participation + placement_bonus) x duration_mult x size_mult)
+xpWithoutBonus = round(participation x duration_mult x size_mult)
 ```
 
-| Component | Value |
-|---|---|
-| Participation (finishing a match) | +20 |
-| Placement bonus | 1st +50, 2nd +30, 3rd +15 |
-| 1v1 winner | +40 (instead of the 1st bonus) |
-| Code Battle full solve | +50 extra |
-| Duration multiplier (timed modes) | 30s x1.0, 60s x1.2, 120s x1.5 |
-| Room size multiplier | 2 players x1.0, 4 x1.2, 6 x1.4 |
+| Component                         | Value                                            |
+| --------------------------------- | ------------------------------------------------ |
+| Participation (finishing a match) | +20                                              |
+| Placement bonus                   | 1st +50, 2nd +30, 3rd +15                        |
+| 1v1 match                         | Winner gets a +40 placement bonus; loser gets +0 |
+| Duration multiplier (timed modes) | 30s x1.0, 60s x1.2, 120s x1.5                    |
+| Room size multiplier              | 2 players x1.0, 4 x1.2, 6 x1.4                   |
+| Flat XP                           | 20 for a forfeit or a win by default             |
 
-- **Forfeit:** participation XP only.
-- **Win by default** (everyone else left): no placement bonus.
-- **Daily cap:** placement bonus counts only for the first **10 matches per day** (UTC).
+- Calculate both XP amounts and round only once, at the end of each formula.
+- **Forfeit:** 20 flat XP without placement bonus or multipliers.
+- **Win by default** (only one player remains): 20 flat XP without placement bonus or multipliers.
+- If multiple players forfeit while at least two remain, the match continues normally; only forfeiting players get flat XP.
+- **Daily cap:** the database counts a user's saved match rows since midnight UTC before inserting the current match. The first **10 matches per UTC day** can use `xpWithBonus`; later matches use `xpWithoutBonus`.
 - XP is written once per match, keyed by match ID.
-- **Level = floor(sqrt(xp / 100)) + 1.** Level 2 at 100 XP, level 5 at 1,600, level 10 at 8,100.
+- `xpForLevel(L) = round(30 x (L - 1)^2.5)`. Level 1 requires 0 XP; the level is the highest rounded threshold reached, searching through level 1000.
+
+| Level | Total XP required |
+| ----: | ----------------: |
+|     1 |                 0 |
+|     2 |                30 |
+|     3 |               170 |
+|     4 |               468 |
+|     5 |               960 |
+|     6 |             1,677 |
+|     7 |             2,645 |
+|     8 |             3,889 |
+|     9 |             5,431 |
+|    10 |             7,290 |
+|    15 |            22,001 |
 
 ## 7. Titles and badges
 
-**Titles** (shown next to the name), unlocked by level: Rookie (1), Challenger (5), Veteran (10), Legend (20).
+**Titles** (shown next to the name), unlocked by level: Rookie (1), Challenger (5), Veteran (10), Legend (15).
 
 **Badges** (Phase 3): First Win, Speed Demon (60+ WPM), Streak Master (10-answer math streak), Buzzer Beater (first correct answer in a CS Quiz round), First Blood (first full solve in Code Battle), Podium Regular (3 podiums), Domain Champion (top XP in a domain).
 
@@ -121,16 +138,16 @@ No currency, shop, or cosmetics. Avatar frames are a stretch goal.
 
 Required at signup (no skip). Stored as a fixed ID, displayed with a friendly name and a one-line description in the picker.
 
-| ID | Name |
-|---|---|
-| `python-dev` | Python Dev |
-| `mern` | MERN |
-| `dotnet` | .NET |
-| `data-science` | Data Science |
-| `data-analyst` | Data Analyst |
-| `testing` | Testing |
-| `flutter` | Flutter |
-| `ui-ux` | UI/UX |
+| ID              | Name            |
+| --------------- | --------------- |
+| `python-dev`    | Python Dev      |
+| `mern`          | MERN            |
+| `dotnet`        | .NET            |
+| `data-science`  | Data Science    |
+| `data-analyst`  | Data Analyst    |
+| `testing`       | Testing         |
+| `flutter`       | Flutter         |
+| `ui-ux`         | UI/UX           |
 | `react-angular` | React / Angular |
 
 - Editable from the profile, **once every 30 days**. The first change after signup is free. The profile shows the next date a change is allowed.
@@ -140,11 +157,11 @@ Required at signup (no skip). Stored as a fixed ID, displayed with a friendly na
 
 ## 9. Leaderboards (all ranked by XP)
 
-| Board | Phase | Shows |
-|---|---|---|
-| Global | 1 | Top 50, plus the player's own rank if outside it |
-| Domain | 2 | Players in the chosen domain (dropdown to view others) |
-| Friends | 3 | You and your accepted friends |
+| Board   | Phase | Shows                                                  |
+| ------- | ----- | ------------------------------------------------------ |
+| Global  | 1     | Top 50, plus the player's own rank if outside it       |
+| Domain  | 2     | Players in the chosen domain (dropdown to view others) |
+| Friends | 3     | You and your accepted friends                          |
 
 Per-mode and weekly boards are stretch goals.
 

@@ -30,7 +30,7 @@ Browser (React, hosted on Vercel)
 2. Players emit `room:join` with the code. Server broadcasts `room:state` after every change.
 3. Host emits `room:start`. The server checks there are at least 2 players, moves the room to `countdown`, and sends `game:countdown` with the server start time.
 4. The room manager runs the registered mode through the generic `Game` interface. Type Battle sends a private seeded word stream to each player and handles validated progress updates.
-5. At the selected duration, or when only one player remains after forfeits, Type Battle ranks the players and emits `game:end`. This slice keeps results in memory and does not write XP or match rows.
+5. At the selected duration or after a default win, the server freezes the final player snapshot and calls `award_match_results`. It waits for up to three RPC attempts (about five seconds total) before emitting `game:end`; failed saves still end the match with `xpSaved: false` and no XP totals.
 6. Host or players emit `room:rematch`, returning to `lobby`.
 
 ## 4. Game plug-in interface
@@ -79,7 +79,7 @@ Defined once in `shared/events.ts` with Zod schemas. The current implementation 
 | `game:problem`   | Current Math Duel problem (no answer)                                             |
 | `game:progress`  | Everyone's progress and the current leader                                        |
 | `game:round`     | CS Quiz round result (who scored, answer reveal)                                  |
-| `game:end`       | Final Type Battle ranking; XP is not written in the game slice                    |
+| `game:end`       | Final Type Battle ranking, XP saved status, awards, totals, and level changes     |
 | `error`          | Clear message and error code                                                      |
 
 Rules for events:
@@ -109,6 +109,7 @@ Rules for events:
 | `domain_changed_at` | timestamptz, nullable (null until first change) |
 | `xp`                | integer, default 0                              |
 | `level`             | integer, default 1                              |
+| `best_wpm`          | integer, default 0                              |
 | `created_at`        | timestamptz                                     |
 
 Index on `(domain, xp desc)` and on `xp desc`.
@@ -119,22 +120,26 @@ Index on `(domain, xp desc)` and on `xp desc`.
 | ------------------ | -------------------------------------------- |
 | `id`               | uuid, primary key (also the idempotency key) |
 | `mode`             | text                                         |
-| `room_size`        | integer                                      |
-| `duration_seconds` | integer, nullable                            |
-| `ended_at`         | timestamptz                                  |
+| `room_size`        | integer, constrained to 2, 4, or 6           |
+| `duration_seconds` | integer, nullable; 30, 60, or 120            |
+| `end_reason`       | completed, forfeit, or default_win           |
+| `ended_at`         | timestamptz, required                        |
 
 **match_players**
 
-| Column       | Notes                                              |
-| ------------ | -------------------------------------------------- |
-| `match_id`   | references `matches`                               |
-| `user_id`    | references `profiles`                              |
-| `score`      | integer (correct characters, points, tests passed) |
-| `placement`  | integer                                            |
-| `xp_awarded` | integer                                            |
-| `forfeited`  | boolean                                            |
+| Column       | Notes                                            |
+| ------------ | ------------------------------------------------ |
+| `match_id`   | references `matches`                             |
+| `user_id`    | references `profiles`                            |
+| `score`      | integer, nonnegative (Type Battle correct chars) |
+| `wpm`        | nullable, nonnegative integer (Type Battle only) |
+| `placement`  | integer, at least 1; ties may share a placement  |
+| `xp_awarded` | integer, nonnegative                             |
+| `forfeited`  | boolean                                          |
+| `created_at` | timestamptz, defaults to now()                   |
 
 Primary key `(match_id, user_id)`, so a result can never be inserted twice.
+Index `(user_id, created_at)` supports the per-player daily bonus cap.
 
 ### Later tables
 
@@ -151,7 +156,7 @@ Primary key `(match_id, user_id)`, so a result can never be inserted twice.
 
 ### Writing results
 
-After a match ends, the server writes `matches`, `match_players`, and the `profiles` XP and level updates in **one transaction**, keyed by the match ID. Apply the daily placement-bonus cap during XP calculation. A retry must not award XP twice.
+After a match ends, the server calls the service-role-only `award_match_results(payload jsonb)` function. The function inserts `matches` with `ON CONFLICT (id) DO NOTHING`; a duplicate returns the saved XP award and current profile totals without applying XP again. In one transaction it locks profile rows in ascending user ID order, counts each player's saved matches since midnight UTC, chooses the supplied `xpWithBonus` or `xpWithoutBonus`, inserts `match_players`, and updates profile XP, level, and best WPM. Any error rolls back the whole award. RLS lets authenticated users select matches and only their own `match_players` rows; clients cannot write either table. `leap_level_from_xp` uses rounded `30 * power(level - 1, 2.5)` thresholds with a 1000-level search limit.
 
 ## 8. Where state lives
 
