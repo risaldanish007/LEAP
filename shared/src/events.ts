@@ -12,6 +12,10 @@ export const SOCKET_EVENTS = {
   roomCreate: "room:create",
   roomJoin: "room:join",
   roomLeave: "room:leave",
+  roomLeft: "room:left",
+  roomKick: "room:kick",
+  roomKicked: "room:kicked",
+  roomClosed: "room:closed",
   roomStart: "room:start",
   roomRematch: "room:rematch",
   roomState: "room:state",
@@ -67,6 +71,7 @@ export const roomJoinSchema = z
   .strict();
 
 export const roomLeaveSchema = z.object({}).strict();
+export const roomKickSchema = z.object({ userId: z.string().uuid() }).strict();
 export const roomStartSchema = z.object({}).strict();
 export const roomRematchSchema = z.object({}).strict();
 export const gameProgressRequestSchema = z
@@ -204,6 +209,11 @@ export const roomStateSchema = z.object({
   timerSeconds: timerSchema.nullable(),
   status: z.enum(["lobby", "countdown", "playing", "results"]),
   players: z.array(roomPlayerSchema),
+  notice: z.string().nullable().optional(),
+});
+
+export const roomClosedSchema = z.object({
+  reason: z.enum(["idle", "empty"]),
 });
 
 export const socketErrorCodeSchema = z.enum([
@@ -218,6 +228,9 @@ export const socketErrorCodeSchema = z.enum([
   "NOT_IN_ROOM",
   "GAMES_NOT_BUILT_YET",
   "ROOM_ENDED",
+  "ROOM_BANNED",
+  "NOT_ALLOWED",
+  "PLAYERS_RECONNECTING",
   "INTERNAL_ERROR",
 ]);
 
@@ -245,9 +258,13 @@ export type SocketErrorCode = z.infer<typeof socketErrorCodeSchema>;
 export type SocketError = z.infer<typeof socketErrorSchema>;
 
 export interface ClientToServerEvents {
-  "room:create": (payload: RoomCreatePayload) => void;
+  "room:create": (
+    payload: RoomCreatePayload,
+    acknowledge?: (result: { code: string }) => void,
+  ) => void;
   "room:join": (payload: RoomJoinPayload) => void;
   "room:leave": (payload: Record<string, never>) => void;
+  "room:kick": (payload: { userId: string }) => void;
   "room:start": (payload: Record<string, never>) => void;
   "room:rematch": (payload: Record<string, never>) => void;
   "game:progress": (payload: GameProgressRequest) => void;
@@ -256,6 +273,9 @@ export interface ClientToServerEvents {
 
 export interface ServerToClientEvents {
   "room:state": (state: RoomState) => void;
+  "room:left": (payload: { code: string }) => void;
+  "room:kicked": (payload: { message: string }) => void;
+  "room:closed": (payload: z.infer<typeof roomClosedSchema>) => void;
   error: (error: SocketError) => void;
   "game:countdown": (payload: GameCountdown) => void;
   "game:text": (payload: GameText) => void;

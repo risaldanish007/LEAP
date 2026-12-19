@@ -45,6 +45,8 @@ interface SocketContextValue {
   clearSocketError: () => void;
   clearRoom: () => void;
   clearGameEnd: () => void;
+  roomNotice: string | null;
+  clearRoomNotice: () => void;
 }
 
 const SocketContext = createContext<SocketContextValue | null>(null);
@@ -53,9 +55,11 @@ const serverUrl = import.meta.env.VITE_SERVER_URL ?? "http://localhost:3000";
 export function SocketProvider({ children }: { children: ReactNode }) {
   const { session, profile, refreshProfile } = useAuth();
   const accessToken = session?.access_token;
+  const userId = session?.user.id;
   const hasProfile = Boolean(profile);
   const [socket, setSocket] = useState<LeapSocket | null>(null);
   const [room, setRoom] = useState<RoomState | null>(null);
+  const [roomNotice, setRoomNotice] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<GameCountdown | null>(null);
   const [gameText, setGameText] = useState<GameText | null>(null);
   const [gameProgress, setGameProgress] = useState<GameProgress | null>(null);
@@ -68,18 +72,21 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [socketError, setSocketError] = useState<SocketError | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
-  const lastSocketId = useRef<string | undefined>(undefined);
   const roomCodeRef = useRef<string | undefined>(undefined);
-
-  useEffect(() => {
-    roomCodeRef.current = room?.code;
-    if (!socket || !accessToken) return;
-    socket.auth = {
-      token: accessToken,
-      previousSocketId: socket.id ?? lastSocketId.current,
-      ...(room?.code ? { previousRoomCode: room.code } : {}),
-    };
-  }, [socket, accessToken, room?.code]);
+  roomCodeRef.current = room?.code;
+  const clearRoomState = useCallback(() => {
+    setRoom(null);
+    setRoomNotice(null);
+    setSocketError(null);
+    setCountdown(null);
+    setGameText(null);
+    setGameProgress(null);
+    setGameEnd(null);
+    setGameQuestion(null);
+    setGameAnswerResult(null);
+    setGameRound(null);
+    setGameScores(null);
+  }, []);
 
   useEffect(() => {
     if (!accessToken || !hasProfile) {
@@ -99,13 +106,9 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const previousSocketId = lastSocketId.current;
     const nextSocket = io(serverUrl, {
       autoConnect: false,
-      auth: {
-        token: accessToken,
-        ...(previousSocketId ? { previousSocketId } : {}),
-      },
+      auth: { token: accessToken },
     }) as LeapSocket;
 
     setSocket(nextSocket);
@@ -114,13 +117,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     nextSocket.on("connect", () => {
       setConnected(true);
       setConnectionError(null);
-      nextSocket.auth = {
-        token: accessToken,
-        previousSocketId: nextSocket.id,
-        ...(roomCodeRef.current
-          ? { previousRoomCode: roomCodeRef.current }
-          : {}),
-      };
+      nextSocket.auth = { token: accessToken };
     });
     nextSocket.on("disconnect", () => setConnected(false));
     nextSocket.on("connect_error", (error) => {
@@ -128,7 +125,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       setConnectionError(error.message);
     });
     nextSocket.on(SOCKET_EVENTS.roomState, (nextRoom) => {
+      if (!nextRoom.players.some((player) => player.userId === userId)) {
+        if (roomCodeRef.current === nextRoom.code) clearRoomState();
+        return;
+      }
       setRoom(nextRoom);
+      setRoomNotice(null);
       setSocketError(null);
       if (nextRoom.status === "lobby") {
         setCountdown(null);
@@ -179,19 +181,66 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     });
     nextSocket.on(SOCKET_EVENTS.error, (error) => {
       setSocketError(error);
-      if (error.code === "ROOM_ENDED") setRoom(null);
+      if (error.code === "ROOM_ENDED" || error.code === "ROOM_NOT_FOUND") {
+        setRoom(null);
+        setRoomNotice("Room ended.");
+        setGameEnd(null);
+        setCountdown(null);
+        setGameText(null);
+        setGameProgress(null);
+        setGameQuestion(null);
+        setGameAnswerResult(null);
+        setGameRound(null);
+        setGameScores(null);
+      }
+    });
+    nextSocket.on(SOCKET_EVENTS.roomClosed, (event) => {
+      setRoom(null);
+      const message =
+        event.reason === "idle"
+          ? "Room closed after 15 minutes of inactivity."
+          : "Room ended.";
+      setRoomNotice(message);
+      setSocketError({ code: "ROOM_ENDED", message });
+      setGameEnd(null);
+      setCountdown(null);
+      setGameText(null);
+      setGameProgress(null);
+      setGameQuestion(null);
+      setGameAnswerResult(null);
+      setGameRound(null);
+      setGameScores(null);
+    });
+    nextSocket.on(SOCKET_EVENTS.roomKicked, (event) => {
+      setRoom(null);
+      setRoomNotice(event.message);
+      setSocketError({ code: "ROOM_BANNED", message: event.message });
+      setGameEnd(null);
+      setCountdown(null);
+      setGameText(null);
+      setGameProgress(null);
+      setGameQuestion(null);
+      setGameAnswerResult(null);
+      setGameRound(null);
+      setGameScores(null);
+    });
+    nextSocket.on(SOCKET_EVENTS.roomLeft, (event) => {
+      if (roomCodeRef.current === event.code) {
+        clearRoomState();
+        setRoomNotice("You left the room.");
+      }
     });
 
     nextSocket.connect();
 
     return () => {
-      if (nextSocket.id) lastSocketId.current = nextSocket.id;
       nextSocket.disconnect();
     };
-  }, [accessToken, hasProfile, refreshProfile]);
+  }, [accessToken, hasProfile, refreshProfile, userId, clearRoomState]);
 
   const clearSocketError = useCallback(() => setSocketError(null), []);
-  const clearRoom = useCallback(() => setRoom(null), []);
+  const clearRoom = clearRoomState;
+  const clearRoomNotice = useCallback(() => setRoomNotice(null), []);
   const clearGameEnd = useCallback(() => setGameEnd(null), []);
 
   const value = useMemo(
@@ -212,6 +261,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       clearSocketError,
       clearRoom,
       clearGameEnd,
+      roomNotice,
+      clearRoomNotice,
     }),
     [
       socket,
@@ -230,6 +281,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       clearSocketError,
       clearRoom,
       clearGameEnd,
+      roomNotice,
+      clearRoomNotice,
     ],
   );
 

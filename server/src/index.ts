@@ -4,7 +4,7 @@ import { createGreeting } from "@leap/shared";
 import { createRateLimiter } from "./lib/rateLimit.js";
 import { supabaseAdmin } from "./lib/supabaseAdmin.js";
 import { RoomManager } from "./rooms/RoomManager.js";
-import { attachRoomSocketServer } from "./rooms/socketServer.js";
+import { createProductionRoomSocketServer } from "./rooms/socketServer.js";
 import { TypeBattleGame } from "./games/typeBattle.js";
 import { CsQuizGame, loadQuizQuestions } from "./games/csQuiz.js";
 import { MatchSaveService } from "./games/saveMatch.js";
@@ -22,7 +22,7 @@ const roomManager = new RoomManager({
       : new TypeBattleGame(events),
   saveMatch: (input) => matchSaveService.save(input),
 });
-attachRoomSocketServer(httpServer, clientOrigin, roomManager);
+await createProductionRoomSocketServer(httpServer, clientOrigin, roomManager);
 
 const port = Number(process.env.PORT ?? 3000);
 

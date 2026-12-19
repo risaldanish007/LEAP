@@ -34,6 +34,7 @@ function CsQuizView() {
     gameScores,
     countdown,
     clearGameEnd,
+    clearRoom,
   } = useSocket();
   const [now, setNow] = useState(Date.now());
   const [answer, setAnswer] = useState("");
@@ -42,6 +43,13 @@ function CsQuizView() {
     ? roomJoinSchema.parse({ code: rawCode }).code
     : "";
   const activeRoom = room?.code === roomCode ? room : null;
+
+  function leaveMatch() {
+    if (!socket || !activeRoom) return;
+    socket.emit(SOCKET_EVENTS.roomLeave, {});
+    clearRoom();
+    navigate("/", { replace: true });
+  }
 
   useEffect(() => {
     if (!connected || !socket || !roomCode || activeRoom) return;
@@ -59,21 +67,6 @@ function CsQuizView() {
     if (activeRoom?.status === "lobby" && !gameEnd)
       navigate(`/room/${activeRoom.code}`, { replace: true });
   }, [activeRoom?.status, activeRoom?.code, gameEnd, navigate]);
-  const requestedResultsReset = useRef(false);
-  useEffect(() => {
-    if (activeRoom?.status !== "results") {
-      requestedResultsReset.current = false;
-      return;
-    }
-    if (!gameEnd && socket && !requestedResultsReset.current) {
-      const timeout = window.setTimeout(() => {
-        requestedResultsReset.current = true;
-        socket.emit(SOCKET_EVENTS.roomRematch, {});
-      }, 250);
-      return () => window.clearTimeout(timeout);
-    }
-  }, [activeRoom?.status, gameEnd, socket]);
-
   const serverNow = now + clockOffset;
   const startsIn = countdown ? Math.max(0, countdown.startsAt - serverNow) : 0;
   const remainingMs = gameQuestion
@@ -83,7 +76,10 @@ function CsQuizView() {
     ? Math.max(0, gameAnswerResult.lockedUntil - serverNow)
     : 0;
   const lockoutSeconds = Math.ceil(lockoutMs / 1000);
-  const scores = gameScores?.players ?? gameRound?.scores ?? [];
+  const scores = (gameScores?.players ?? gameRound?.scores ?? []).filter(
+    (score) =>
+      activeRoom?.players.some((player) => player.userId === score.userId),
+  );
 
   if (
     !roomCode ||
@@ -115,7 +111,6 @@ function CsQuizView() {
         gameEnd={gameEnd}
         userId={session?.user.id ?? ""}
         onBackToLobby={() => {
-          requestedResultsReset.current = true;
           socket?.emit(SOCKET_EVENTS.roomRematch, {});
           clearGameEnd();
         }}
@@ -267,12 +262,13 @@ function CsQuizView() {
           <p className="text-slate-400">Waiting for the first question...</p>
         )}
       </section>
-      <Link
+      <button
         className="mt-6 inline-block text-sm font-medium text-slate-400 hover:text-white"
-        to={`/room/${activeRoom.code}`}
+        onClick={leaveMatch}
+        type="button"
       >
-        Back to lobby
-      </Link>
+        Leave match
+      </button>
     </main>
   );
 }
@@ -292,6 +288,7 @@ function TypeBattleView() {
     gameProgress,
     gameEnd,
     clearGameEnd,
+    clearRoom,
   } = useSocket();
   const [now, setNow] = useState(Date.now());
   const [typed, setTyped] = useState(0);
@@ -303,6 +300,13 @@ function TypeBattleView() {
     ? roomJoinSchema.parse({ code: rawCode }).code
     : "";
   const activeRoom = room?.code === roomCode ? room : null;
+
+  function leaveMatch() {
+    if (!socket || !activeRoom) return;
+    socket.emit(SOCKET_EVENTS.roomLeave, {});
+    clearRoom();
+    navigate("/", { replace: true });
+  }
 
   useEffect(() => {
     if (!connected || !socket || !roomCode || activeRoom) return;
@@ -322,21 +326,6 @@ function TypeBattleView() {
     if (activeRoom?.status === "lobby" && !gameEnd)
       navigate(`/room/${activeRoom.code}`, { replace: true });
   }, [activeRoom?.status, activeRoom?.code, gameEnd, navigate]);
-
-  const requestedResultsReset = useRef(false);
-  useEffect(() => {
-    if (activeRoom?.status !== "results") {
-      requestedResultsReset.current = false;
-      return;
-    }
-    if (!gameEnd && socket && !requestedResultsReset.current) {
-      const timeout = window.setTimeout(() => {
-        requestedResultsReset.current = true;
-        socket.emit(SOCKET_EVENTS.roomRematch, {});
-      }, 250);
-      return () => window.clearTimeout(timeout);
-    }
-  }, [activeRoom?.status, gameEnd, socket]);
 
   useEffect(() => {
     if (gameProgress && session?.user.id) {
@@ -379,11 +368,15 @@ function TypeBattleView() {
         )
       : null;
   const stream = gameText?.text ?? "";
-  const leader =
-    gameProgress?.players.reduce(
-      (best, player) => Math.max(best, player.correctChars),
-      0,
-    ) ?? 0;
+  const visibleProgress = (gameProgress?.players ?? []).filter((player) =>
+    activeRoom?.players.some(
+      (roomPlayer) => roomPlayer.userId === player.userId,
+    ),
+  );
+  const leader = visibleProgress.reduce(
+    (best, player) => Math.max(best, player.correctChars),
+    0,
+  );
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (
@@ -440,7 +433,6 @@ function TypeBattleView() {
         gameEnd={gameEnd}
         userId={session?.user.id ?? ""}
         onBackToLobby={() => {
-          requestedResultsReset.current = true;
           socket?.emit(SOCKET_EVENTS.roomRematch, {});
           clearGameEnd();
         }}
@@ -495,32 +487,38 @@ function TypeBattleView() {
             correctChars: 0,
             wpm: 0,
           }))
-        ).map((player) => {
-          const profile = activeRoom.players.find(
-            (item) => item.userId === player.userId,
-          );
-          const width =
-            leader > 0
-              ? Math.max(
-                  player.correctChars === 0 ? 2 : 8,
-                  Math.round((player.correctChars / leader) * 100),
-                )
-              : 8;
-          const isMe = player.userId === session?.user.id;
-          const isLeader = gameProgress?.leaderId === player.userId;
-          return (
-            <LeaderBar
-              key={player.userId}
-              username={profile?.username ?? "Player"}
-              wpm={player.wpm}
-              correctChars={player.correctChars}
-              relativePercent={width}
-              isMe={isMe}
-              isLeader={isLeader}
-              connected={profile?.connected ?? false}
-            />
-          );
-        })}
+        )
+          .filter((player) =>
+            activeRoom.players.some(
+              (member) => member.userId === player.userId,
+            ),
+          )
+          .map((player) => {
+            const profile = activeRoom.players.find(
+              (item) => item.userId === player.userId,
+            );
+            const width =
+              leader > 0
+                ? Math.max(
+                    player.correctChars === 0 ? 2 : 8,
+                    Math.round((player.correctChars / leader) * 100),
+                  )
+                : 8;
+            const isMe = player.userId === session?.user.id;
+            const isLeader = gameProgress?.leaderId === player.userId;
+            return (
+              <LeaderBar
+                key={player.userId}
+                username={profile?.username ?? "Player"}
+                wpm={player.wpm}
+                correctChars={player.correctChars}
+                relativePercent={width}
+                isMe={isMe}
+                isLeader={isLeader}
+                connected={profile?.connected ?? false}
+              />
+            );
+          })}
       </section>
 
       <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-7">
@@ -562,12 +560,13 @@ function TypeBattleView() {
           Click the text area to focus it.
         </p>
       </section>
-      <Link
+      <button
         className="mt-6 inline-block text-sm font-medium text-slate-400 hover:text-white"
-        to={`/room/${activeRoom.code}`}
+        onClick={leaveMatch}
+        type="button"
       >
-        Back to lobby
-      </Link>
+        Leave match
+      </button>
     </main>
   );
 }

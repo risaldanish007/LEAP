@@ -1,0 +1,142 @@
+import { describe, expect, it, vi } from "vitest";
+import { ROOM_CODE_ALPHABET, type RoomCreatePayload } from "@leap/shared";
+import {
+  RoomManager,
+  assertRoomInvariants,
+  type RoomIdentity,
+} from "./RoomManager.js";
+import { TypeBattleGame } from "../games/typeBattle.js";
+
+const options: RoomCreatePayload = {
+  mode: "type-battle",
+  size: 6,
+  timerSeconds: 30,
+};
+
+function makeIdentity(index: number): RoomIdentity {
+  return {
+    userId: `10000000-0000-4000-8000-${index.toString().padStart(12, "0")}`,
+    username: `Player${index}`,
+    level: (index % 10) + 1,
+    domain: "python-dev",
+  };
+}
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
+describe("RoomManager lifecycle stress", () => {
+  it("preserves invariants through 300 seeded sequences of 200 random operations", () => {
+    vi.useFakeTimers();
+    const initialSeed = 0x51a7e;
+    const random = seededRandom(initialSeed);
+    const users = Array.from({ length: 8 }, (_, index) =>
+      makeIdentity(index + 1),
+    );
+    let nextSocket = 1;
+    let nextCode = 1;
+
+    try {
+      for (let sequence = 0; sequence < 300; sequence += 1) {
+        const manager = new RoomManager({
+          generateCode: () => {
+            let value = nextCode++;
+            let code = "";
+            for (let digit = 0; digit < 6; digit += 1) {
+              code =
+                ROOM_CODE_ALPHABET[value % ROOM_CODE_ALPHABET.length] + code;
+              value = Math.floor(value / ROOM_CODE_ALPHABET.length);
+            }
+            return code;
+          },
+          codeCooldownMinutes: 0,
+          reconnectGraceSeconds: 3,
+          gameFactory: (_mode, events) => new TypeBattleGame(events, 7),
+        });
+        const sockets = new Map<string, string[]>();
+        for (const user of users) sockets.set(user.userId, []);
+
+        for (let operation = 0; operation < 200; operation += 1) {
+          const user = users[Math.floor(random() * users.length)];
+          const userSockets = sockets.get(user.userId)!;
+          const roomCodes = manager.getRoomCodes();
+          const code =
+            roomCodes.length > 0
+              ? roomCodes[Math.floor(random() * roomCodes.length)]
+              : undefined;
+
+          try {
+            switch (Math.floor(random() * 10)) {
+              case 0: {
+                const socketId = `socket-${nextSocket++}`;
+                manager.create(options, user, socketId);
+                userSockets.push(socketId);
+                break;
+              }
+              case 1: {
+                if (!code) break;
+                const socketId = `socket-${nextSocket++}`;
+                manager.join(code, user, socketId);
+                userSockets.push(socketId);
+                break;
+              }
+              case 2:
+                manager.leave(user.userId, userSockets.at(-1));
+                break;
+              case 3: {
+                if (!code) break;
+                const state = manager.getRoom(code);
+                if (state) manager.kick(state.hostId, user.userId);
+                break;
+              }
+              case 4:
+                manager.start(user.userId);
+                break;
+              case 5:
+                manager.rematch(user.userId);
+                break;
+              case 6: {
+                const socketId = `socket-${nextSocket++}`;
+                manager.connect(user, socketId);
+                userSockets.push(socketId);
+                break;
+              }
+              case 7: {
+                const socketId = userSockets.pop();
+                if (socketId) manager.disconnect(user.userId, socketId);
+                break;
+              }
+              case 8:
+                vi.advanceTimersByTime(1_000);
+                break;
+              case 9:
+                manager.cleanupIdleRooms();
+                break;
+            }
+          } catch {
+            // Invalid actions are part of the generated traffic; invariants still must hold.
+          }
+
+          try {
+            assertRoomInvariants(manager);
+          } catch (error) {
+            throw new Error(
+              `Invariant failed at seed ${initialSeed}, sequence ${sequence}, operation ${operation}: ${String(error)}`,
+            );
+          }
+        }
+        vi.clearAllTimers();
+      }
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+
+    expect(true).toBe(true);
+  });
+});

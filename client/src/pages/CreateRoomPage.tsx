@@ -11,14 +11,8 @@ import { useSocket } from "../socket/SocketProvider.js";
 export function CreateRoomPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const {
-    socket,
-    room,
-    socketError,
-    connectionError,
-    connected,
-    clearSocketError,
-  } = useSocket();
+  const { socket, socketError, connectionError, connected, clearSocketError } =
+    useSocket();
   const [size, setSize] = useState<(typeof ROOM_SIZES)[number]>(2);
   const [mode, setMode] = useState<"type-battle" | "cs-quiz">(
     searchParams.get("mode") === "cs-quiz" ? "cs-quiz" : "type-battle",
@@ -26,32 +20,44 @@ export function CreateRoomPage() {
   const [timerSeconds, setTimerSeconds] =
     useState<(typeof TIMER_OPTIONS)[number]>(60);
   const [creating, setCreating] = useState(false);
+  const [createdRoomCode, setCreatedRoomCode] = useState<string | null>(null);
   const createSentOnSocketId = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    if (room) navigate(`/room/${room.code}`, { replace: true });
-  }, [room, navigate]);
+    if (createdRoomCode) {
+      navigate(`/room/${createdRoomCode}`, { replace: true });
+    }
+  }, [createdRoomCode, navigate]);
 
   useEffect(() => {
     if (socketError) setCreating(false);
   }, [socketError]);
 
   useEffect(() => {
-    if (!creating || !connected || !socket || room) return;
+    if (!creating || !connected || !socket) return;
     if (createSentOnSocketId.current === socket.id) return;
 
     createSentOnSocketId.current = socket.id;
     if (mode === "cs-quiz") {
-      socket.emit(SOCKET_EVENTS.roomCreate, { mode, size, timerSeconds: null });
+      socket.emit(
+        SOCKET_EVENTS.roomCreate,
+        { mode, size, timerSeconds: null },
+        ({ code }) => setCreatedRoomCode(code),
+      );
     } else {
-      socket.emit(SOCKET_EVENTS.roomCreate, { mode, size, timerSeconds });
+      socket.emit(
+        SOCKET_EVENTS.roomCreate,
+        { mode, size, timerSeconds },
+        ({ code }) => setCreatedRoomCode(code),
+      );
     }
-  }, [creating, connected, socket, room, size, timerSeconds]);
+  }, [creating, connected, socket, size, timerSeconds]);
 
   function createRoom() {
     if (!socket || !connected) return;
     clearSocketError();
     createSentOnSocketId.current = undefined;
+    setCreatedRoomCode(null);
     setCreating(true);
   }
 

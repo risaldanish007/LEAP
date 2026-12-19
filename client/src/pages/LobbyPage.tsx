@@ -102,6 +102,12 @@ export function LobbyPage() {
 
   const isHost = activeRoom.hostId === session?.user.id;
   const inviteLink = `${window.location.origin}/room/${activeRoom.code}`;
+  const startReason =
+    activeRoom.players.length < 2
+      ? "At least 2 players are required to start."
+      : activeRoom.players.some((player) => !player.connected)
+        ? "Wait for reconnecting players before starting."
+        : null;
 
   return (
     <main className="mx-auto min-h-screen max-w-4xl px-5 pb-12 pt-28 sm:px-10">
@@ -138,6 +144,15 @@ export function LobbyPage() {
         </p>
       )}
 
+      {activeRoom.notice && (
+        <p
+          aria-live="polite"
+          className="mt-4 rounded-xl border border-amber-700/60 bg-amber-950/40 px-4 py-3 text-sm text-amber-100"
+        >
+          {activeRoom.notice}
+        </p>
+      )}
+
       <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
         <h2 className="text-lg font-semibold text-white">
           Players{" "}
@@ -170,6 +185,25 @@ export function LobbyPage() {
                 Level {player.level} <span className="px-1">|</span>{" "}
                 {player.domain}
               </p>
+              {isHost && activeRoom.status === "lobby" && !player.isHost && (
+                <button
+                  className="rounded-lg border border-rose-800 px-3 py-2 text-sm font-semibold text-rose-200 hover:bg-rose-950/60"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Remove ${player.username} from this room?`,
+                      )
+                    ) {
+                      socket?.emit(SOCKET_EVENTS.roomKick, {
+                        userId: player.userId,
+                      });
+                    }
+                  }}
+                  type="button"
+                >
+                  Kick
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -202,12 +236,17 @@ export function LobbyPage() {
         {isHost && (
           <button
             className="rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={activeRoom.players.length < 2}
+            disabled={Boolean(startReason)}
             onClick={startRoom}
             type="button"
           >
             Start
           </button>
+        )}
+        {isHost && startReason && (
+          <p className="text-sm text-amber-200" role="status">
+            {startReason}
+          </p>
         )}
         <button
           className="rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 font-semibold text-slate-200 transition hover:border-slate-500"

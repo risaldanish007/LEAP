@@ -95,6 +95,20 @@ export function JoinRoomPage() {
             {errorMessage}
           </p>
         )}
+        {socketError &&
+          [
+            "ROOM_NOT_FOUND",
+            "ROOM_FULL",
+            "MATCH_STARTED",
+            "ROOM_BANNED",
+          ].includes(socketError.code) && (
+            <Link
+              className="mt-4 inline-block font-semibold text-cyan-300 hover:text-cyan-200"
+              to="/"
+            >
+              Back home
+            </Link>
+          )}
         <button
           className="mt-5 w-full rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
           disabled={!connected || pendingCode !== null}

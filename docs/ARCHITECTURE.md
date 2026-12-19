@@ -27,11 +27,13 @@ Browser (React, hosted on Vercel)
 ## 3. Match flow
 
 1. Host emits `room:create` with mode, size, and options. Server returns a room code.
-2. Players emit `room:join` with the code. Server broadcasts `room:state` after every change.
-3. Host emits `room:start`. The server checks there are at least 2 players, moves the room to `countdown`, and sends `game:countdown` with the server start time.
+2. Players emit `room:join` with the entered code. Server broadcasts `room:state` after every change, including timer-driven disconnect expiry and idle cleanup. Create and join reject a user who is still seated with `You are already in a room. Leave it first.` A lost connection holds the seat for 30 seconds; another authenticated socket for that user can resume it. Multiple live tabs share one seat.
+3. Host emits `room:start`. The server requires at least 2 seated, connected players, moves the room to `countdown`, and sends `game:countdown` with the server start time. A repeated start is a no-op. Leaving during countdown cancels it if fewer than 2 seats remain.
 4. The room manager runs the selected mode through the generic `Game` interface. Type Battle sends a private seeded word stream to each player. CS Quiz broadcasts one question at a time and keeps answers server-side until a round ends.
 5. At the selected duration or after a default win, the server freezes the final player snapshot and calls `award_match_results`. It waits for up to three RPC attempts (about five seconds total) before emitting `game:end`; failed saves still end the match with `xpSaved: false` and no XP totals.
-6. Host or players emit `room:rematch`, returning to `lobby`.
+6. Any remaining player may emit `room:rematch`; the first request returns the room to `lobby`, and each player's request is idempotent.
+7. Explicit leave, kick, disconnect-grace expiry, and idle cleanup share one seat-removal path. It removes the player from the snapshot and user lookup, passes host to the oldest connected remaining player (or oldest remaining player), forfeits a mid-match leaver, and closes an empty room after clearing timers. Explicit leave evicts all sockets for that user's seat. Closed codes remain unavailable for 10 minutes.
+8. The host may emit `room:kick` for another member while the room is in the lobby. The removed user receives `room:kicked`, is banned from that room until it closes, and cannot reclaim the seat. A closed room sends `room:closed` to its current sockets; the final explicit leaver receives `room:left` so the client clears its local room state.
 
 ## 4. Game plug-in interface
 
@@ -57,22 +59,26 @@ Defined once in `shared/events.ts` with Zod schemas. The current implementation 
 
 **Client to server**
 
-| Event           | Purpose                           |
-| --------------- | --------------------------------- |
-| `room:create`   | Create a room (mode, size, timer) |
-| `room:join`     | Join by code                      |
-| `room:leave`    | Leave the room                    |
-| `room:start`    | Host starts the match             |
-| `room:rematch`  | Return to lobby after results     |
-| `game:progress` | Type Battle typing update         |
-| `game:answer`   | CS Quiz or Math Duel answer       |
-| `game:submit`   | Code Battle submission (Phase 4)  |
+| Event           | Purpose                                                                                              |
+| --------------- | ---------------------------------------------------------------------------------------------------- |
+| `room:create`   | Create a room (mode, size, timer)                                                                    |
+| `room:join`     | Join by code                                                                                         |
+| `room:leave`    | Leave the room immediately; during a match this forfeits the player and evicts the user's other tabs |
+| `room:kick`     | Host removes another lobby member (`{ userId }`)                                                     |
+| `room:start`    | Host starts the match                                                                                |
+| `room:rematch`  | Return to lobby after results                                                                        |
+| `game:progress` | Type Battle typing update                                                                            |
+| `game:answer`   | CS Quiz or Math Duel answer                                                                          |
+| `game:submit`   | Code Battle submission (Phase 4)                                                                     |
 
 **Server to client**
 
 | Event               | Purpose                                                                           |
 | ------------------- | --------------------------------------------------------------------------------- |
 | `room:state`        | Full room snapshot (players, host, mode, status, settings). Sent on every change. |
+| `room:left`         | This user's seat was removed; client clears room and game state.                  |
+| `room:kicked`       | The host removed this player; client clears room state and returns home.          |
+| `room:closed`       | The room ended; client clears room and match state.                               |
 | `game:countdown`    | Server start time for the 3-2-1                                                   |
 | `game:text`         | Next chunk of the Type Battle word stream                                         |
 | `game:question`     | Current CS Quiz question, tier, points, and server-clock deadline (no answer)     |
@@ -95,7 +101,7 @@ Rules for events:
 1. The client signs in with Supabase Auth and obtains an access token.
 2. The client connects with `io(SERVER_URL, { auth: { token } })`.
 3. A Socket.IO middleware on the server verifies the token with Supabase, loads the player's profile, and attaches `userId` and profile details to the socket.
-4. Reconnects re-verify the token and rebind the user to their existing room during the 30-second grace window.
+4. Every socket verifies the token independently. Additional tabs for the same user share their seat. If all tabs disconnect, a new authenticated socket can rebind that seat during the 30-second grace window.
 
 ## 7. Database (Supabase Postgres)
 
@@ -183,4 +189,6 @@ After a match ends, the server calls the service-role-only `award_match_results(
 
 - Vitest unit tests for: XP calculation, level formula, answer normalization and alias matching, Type Battle scoring and speed cap, tie-breaking.
 - Manual test for every slice: two browser tabs, two accounts.
-- Later (optional): a script that simulates several players to catch real-time bugs.
+- `RoomManager.stress.test.ts` runs 300 seeded sequences of 200 room actions and checks room, player, socket, and host invariants after every action.
+- `socketServer.integration.test.ts` uses real Socket.IO clients against an ephemeral local server for capacities 2, 4, and 6, plus leave, reconnect expiry, and idle-close broadcasts.
+- Hand-test with three accounts: create a room as A, join as B and C, leave as A, verify B is host and A is absent, then have A create a different room and join the original room again.

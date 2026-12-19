@@ -1,5 +1,6 @@
 export const ROOM_SIZES = [2, 4, 6] as const;
 export const ROOM_CODE_LENGTH = 6;
+export const ROOM_CODE_COOLDOWN_MINUTES = 10;
 export const ROOM_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const ROOM_CODE_PATTERN = new RegExp(
   `^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`,

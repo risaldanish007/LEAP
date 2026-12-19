@@ -8,12 +8,14 @@ Build phases are in `AGENTS.md`. Phase 1 builds Type Battle first, then CS Quiz.
 
 - Room sizes: `2` (1v1), `4`, `6`. Free-for-all.
 - The host creates a room, picks the mode, size, and timer, and shares a **6-character invite code**.
-- Code alphabet excludes confusing characters (no `0/O`, `1/I/L`). Codes must be unique among live rooms and expire when the room closes.
+- Code alphabet excludes confusing characters (no `0/O`, `1/I/L`). Codes must be unique among live rooms and stay unavailable for 10 minutes after a room closes.
 - Friends-only by invite code. No random matchmaking.
 - A user can be in only one room at a time.
-- **Start rules:** the host can start with fewer players than the room size, but never fewer than 2.
+- **Start rules:** the host can start with fewer players than the room size, but never fewer than 2. Every seated player must be connected. Repeated start requests during countdown, play, or results do not restart a match.
 - **No late joining** once a match has started. Joining a full or started room shows a clear error.
-- **Rematch:** after results, the room returns to the lobby with the same players.
+- **Rematch:** after results, the first seated player's request returns the room to the lobby. Requests are tracked per player and are idempotent. The next match keeps the players who remain seated at that point.
+- `room:create` and `room:join` reject a user who is still seated with `You are already in a room. Leave it first.` They never silently resume or return an existing room.
+- Multiple live sockets for one account share one player seat. Losing one tab does not mark the seat disconnected while another tab remains connected.
 
 ### Room state machine
 
@@ -21,17 +23,24 @@ Build phases are in `AGENTS.md`. Phase 1 builds Type Battle first, then CS Quiz.
 
 ### Edge cases
 
-| Situation                        | Rule                                                                         |
-| -------------------------------- | ---------------------------------------------------------------------------- |
-| Host leaves (lobby or mid-match) | Host role passes to the player who joined next. Room closes only when empty. |
-| Player leaves lobby              | Slot reopens, invite code still works.                                       |
-| Idle lobby                       | Closes after 15 minutes of no activity.                                      |
-| Player disconnects mid-match     | 30-second window to reconnect and resume. After that they forfeit.           |
-| Forfeit                          | Ranked last, participation XP only, no placement bonus.                      |
-| Only one player left in a match  | Remaining player wins by default, with **no** XP bonus (anti-farming).       |
-| 2-player match and one forfeits  | Match ends immediately.                                                      |
-| Same user opens a second tab     | Reject with "already in a room".                                             |
-| Server restarts, room gone       | Client shows "Room ended".                                                   |
+| Situation                       | Rule                                                                                                                                                                                            |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2-, 4-, or 6-player room        | Capacity is exactly the selected size. A lobby can start with any connected group of at least 2; unused seats do not block start.                                                               |
+| Host explicitly leaves          | Remove the host from the live player list and user-to-room lookup. Pass host to the oldest connected remaining player, or oldest remaining player if none are connected. Close only when empty. |
+| Host loses its last connection  | Pass host immediately to the oldest connected remaining player. Hold the old host's seat for the 30-second reconnect window, then remove and forfeit it if it does not return.                  |
+| Non-host explicitly leaves      | Remove that player from the live list and lookup immediately; the slot reopens and the room code stays active.                                                                                  |
+| Explicit leave during countdown | If fewer than 2 remain, cancel the countdown and return the remaining seats to the lobby. Otherwise the leaver forfeits and the match continues.                                                |
+| Explicit leave during a match   | Remove the player from live room snapshots immediately and record them as a forfeit in final match results. Other players continue.                                                             |
+| Host kicks a player             | Only the host may kick another player while the room is in the lobby. Use the same seat removal behavior as leave; the removed player cannot rejoin until that room closes.                     |
+| Idle lobby                      | Closes after 15 minutes without room activity and clears all room timers and user lookups.                                                                                                      |
+| Player disconnects              | Hold their seat for 30 seconds and mark it reconnecting. Any authenticated socket for that same user can resume it. Expiry removes the seat and forfeits them if a match is underway.           |
+| Multiple tabs                   | A seat is connected while at least one socket for that account remains live. An explicit leave removes that account's seat and evicts every tab from the room.                                  |
+| Rematch                         | The first rematch request opens the lobby; each remaining player may request once. Repeated requests have no extra effect.                                                                      |
+| Room code reuse                 | A closed room code cannot be assigned to a new room for 10 minutes.                                                                                                                             |
+| Forfeit                         | Ranked last, participation XP only, no placement bonus.                                                                                                                                         |
+| Only one player left in a match | Remaining player wins by default, with **no** XP bonus (anti-farming).                                                                                                                          |
+| 2-player match and one forfeits | Match ends immediately.                                                                                                                                                                         |
+| Server restarts, room gone      | Client shows "Room ended".                                                                                                                                                                      |
 
 ### Time sync
 
