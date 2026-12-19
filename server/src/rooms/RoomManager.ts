@@ -350,6 +350,13 @@ export class RoomManager {
     const events: GameEvents = {
       room: (event, payload) => {
         if (game && this.isCurrentGame(room, game, roomId)) {
+          if (this.syncForfeitedMembers(room, game)) {
+            this.notify(room.code, {
+              event: "forfeit_status",
+              userId: null,
+              reason: "game_forfeit",
+            });
+          }
           this.emitGame({ type: "room", code: room.code, event, payload });
         }
       },
@@ -964,6 +971,20 @@ export class RoomManager {
         });
       }
     }
+  }
+
+  private syncForfeitedMembers(room: ManagedRoom, game: Game): boolean {
+    const resultByUser = new Map(
+      game.getResults().map((result) => [result.userId, result]),
+    );
+    let changed = false;
+    for (const member of room.players) {
+      const forfeited = resultByUser.get(member.userId)?.forfeited ?? false;
+      if (member.forfeited === forfeited) continue;
+      member.forfeited = forfeited;
+      changed = true;
+    }
+    return changed;
   }
 
   private makeMember(

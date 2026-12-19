@@ -269,7 +269,7 @@ describe("RoomManager", () => {
     expect(manager.hasConsistentMembership()).toBe(true);
   });
 
-  it("frees explicit leavers immediately and treats a later join as a new seat", () => {
+  it("[B-07] frees explicit leavers for an immediate create and later join", () => {
     const codes = ["ABC234", "XYZ789"];
     const manager = new RoomManager({
       generateCode: () => codes.shift() ?? "DEF234",
@@ -289,7 +289,7 @@ describe("RoomManager", () => {
     expect(manager.hasConsistentMembership()).toBe(true);
   });
 
-  it("generates a unique room code among open rooms", () => {
+  it("[B-04] retries code collisions while rooms are open", () => {
     const codes = ["ABC234", "ABC234", "XYZ789"];
     const manager = new RoomManager({
       generateCode: () => codes.shift() ?? "BAD234",
@@ -299,7 +299,7 @@ describe("RoomManager", () => {
     expect(second.code).toBe("XYZ789");
   });
 
-  it("keeps a closed room code unavailable for its cooldown", () => {
+  it("[C-09] keeps a closed room code unavailable for its cooldown", () => {
     let now = 0;
     const manager = new RoomManager({
       generateCode: () => "ABC234",
@@ -329,22 +329,26 @@ describe("RoomManager", () => {
     expect(manager.getRoomCodes()).toEqual(["ABC234"]);
   });
 
-  it("[B-06] and [C-10] rate limits create and join attempts per user", () => {
+  it("[B-06] rate limits create attempts to five per user per minute", () => {
     let now = 0;
     const manager = new RoomManager({ now: () => now });
     for (let attempt = 0; attempt < 5; attempt += 1) {
       expect(manager.takeUserAction(host.userId, "create")).toBe(true);
     }
     expect(manager.takeUserAction(host.userId, "create")).toBe(false);
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      expect(manager.takeUserAction(playerTwo.userId, "join")).toBe(true);
-    }
-    expect(manager.takeUserAction(playerTwo.userId, "join")).toBe(false);
     now = 60_000;
     expect(manager.takeUserAction(host.userId, "create")).toBe(true);
   });
 
-  it("rejects a player when a room is full", () => {
+  it("[C-10] rate limits join attempts to ten per user per minute", () => {
+    const manager = new RoomManager();
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      expect(manager.takeUserAction(playerTwo.userId, "join")).toBe(true);
+    }
+    expect(manager.takeUserAction(playerTwo.userId, "join")).toBe(false);
+  });
+
+  it("[C-03] rejects a join when all room seats are occupied", () => {
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     const options = { ...roomOptions, size: 2 as const };
     manager.create(options, host, "socket-host");
@@ -358,7 +362,7 @@ describe("RoomManager", () => {
     );
   });
 
-  it("rejects a user who tries to join a second room", () => {
+  it("[B-02] rejects create and join when the user is already in a room", () => {
     const codes = ["ABC234", "XYZ789"];
     const manager = new RoomManager({
       generateCode: () => codes.shift() ?? "BAD234",
@@ -378,7 +382,7 @@ describe("RoomManager", () => {
     ).toThrow("You are already in a room. Leave it first.");
   });
 
-  it("ends a two-player match immediately when one player leaves", async () => {
+  it("[H-03] ends a two-player match immediately when one player forfeits", async () => {
     vi.useFakeTimers();
     const manager = new RoomManager({
       generateCode: () => "ABC234",
@@ -443,7 +447,7 @@ describe("RoomManager", () => {
     );
   });
 
-  it("passes host to the next player when the host leaves a three-player room", () => {
+  it("[F-02] passes host to the next-joined connected member", () => {
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
     manager.join("ABC234", playerTwo, "socket-two");
@@ -457,7 +461,7 @@ describe("RoomManager", () => {
     ]);
   });
 
-  it("closes an empty room when its last player leaves", () => {
+  it("[D-03] closes an empty room when its last player leaves", () => {
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
 
@@ -466,7 +470,7 @@ describe("RoomManager", () => {
     expect(manager.hasConsistentMembership()).toBe(true);
   });
 
-  it("clears disconnect timers when their expiry closes the final seat", () => {
+  it("[J-03] clears room timers when grace expiry closes the final seat", () => {
     vi.useFakeTimers();
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
@@ -482,7 +486,7 @@ describe("RoomManager", () => {
     expect(manager.hasConsistentMembership()).toBe(true);
   });
 
-  it("publishes leave, host handoff, and room close changes", () => {
+  it("[D-02] broadcasts host handoff and then room closure", () => {
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     const changes: Array<{
       state: { hostId: string; players: unknown[] } | null;
@@ -500,7 +504,7 @@ describe("RoomManager", () => {
     expect(manager.hasConsistentMembership()).toBe(true);
   });
 
-  it("allows only the lobby host to kick another member and bans the removed user", () => {
+  it("[F-06] removes kicked players from snapshots and bans them for the room lifetime", () => {
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
     manager.join("ABC234", playerTwo, "socket-two");
@@ -527,7 +531,7 @@ describe("RoomManager", () => {
     assertRoomInvariants(manager);
   });
 
-  it("rejects kicking during a match and clears the room ban when the room closes", async () => {
+  it("[F-08] rejects kicks outside the lobby and clears bans on close", async () => {
     vi.useFakeTimers();
     const manager = new RoomManager({
       generateCode: () => "ABC234",
@@ -552,7 +556,7 @@ describe("RoomManager", () => {
     vi.clearAllTimers();
   });
 
-  it("requires two players before the host can start", () => {
+  it("[G-01] requires two players before the host can start", () => {
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
 
@@ -561,7 +565,7 @@ describe("RoomManager", () => {
     );
   });
 
-  it("allows only the host to start and transitions through the game states", async () => {
+  it("[G-04] creates one game after the countdown completes", async () => {
     vi.useFakeTimers();
     const manager = new RoomManager({
       generateCode: () => "ABC234",
@@ -587,7 +591,7 @@ describe("RoomManager", () => {
     expect(statusChanges).toEqual(["countdown", "playing", "results"]);
   });
 
-  it("allows any player to rematch and makes repeated lobby requests no-ops", async () => {
+  it("[I-03] returns the room to the lobby on rematch and makes repeats idempotent", async () => {
     vi.useFakeTimers();
     const manager = new RoomManager({
       generateCode: () => "ABC234",
@@ -620,7 +624,7 @@ describe("RoomManager", () => {
     expect(notifications).toHaveLength(beforeRematchNotifications + 1);
   });
 
-  it("ends the game with no XP fields after all database attempts fail", async () => {
+  it("[H-07] finalizes one result payload when database retries fail", async () => {
     vi.useFakeTimers();
     const rpcCalls: string[] = [];
     const rpcClient: MatchRpcClient = {
@@ -661,7 +665,7 @@ describe("RoomManager", () => {
     }
   });
 
-  it("keeps a disconnected seat when the player reconnects within the grace period", () => {
+  it("[A-05] restores the same seat when a player reconnects within grace", () => {
     vi.useFakeTimers();
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
@@ -686,7 +690,7 @@ describe("RoomManager", () => {
     expect(manager.hasConsistentMembership()).toBe(true);
   });
 
-  it("keeps a multi-tab seat connected until every socket disconnects", () => {
+  it("[A-02] keeps one connected member while either tab remains connected", () => {
     vi.useFakeTimers();
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host-one");
@@ -704,7 +708,7 @@ describe("RoomManager", () => {
     assertRoomInvariants(manager);
   });
 
-  it("removes a player after the reconnect grace period expires", () => {
+  it("[E-02] removes a disconnected player after grace and broadcasts remaining members", () => {
     vi.useFakeTimers();
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
@@ -727,7 +731,7 @@ describe("RoomManager", () => {
     expect(manager.hasConsistentMembership()).toBe(true);
   });
 
-  it("closes an inactive lobby after the idle limit", () => {
+  it("[J-01] closes an inactive lobby after the idle limit", () => {
     vi.useFakeTimers();
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
