@@ -19,6 +19,7 @@ export const SOCKET_EVENTS = {
   roomStart: "room:start",
   roomRematch: "room:rematch",
   roomState: "room:state",
+  roomSync: "room:sync",
   error: "error",
   gameProgress: "game:progress",
   gameCountdown: "game:countdown",
@@ -114,6 +115,7 @@ const gameEndResultSchema = z
     wpm: z.number().min(0).nullable(),
     placement: z.number().int().min(1),
     forfeited: z.boolean(),
+    left: z.boolean().optional(),
   })
   .strict();
 
@@ -199,9 +201,12 @@ export const roomPlayerSchema = z.object({
   domain: domainIdSchema,
   isHost: z.boolean(),
   connected: z.boolean(),
+  forfeited: z.boolean().optional(),
 });
 
 export const roomStateSchema = z.object({
+  roomId: z.string().uuid(),
+  version: z.number().int().min(1),
   code: z.string().regex(ROOM_CODE_PATTERN),
   hostId: z.string().uuid(),
   mode: z.enum(GAME_MODES.map((mode) => mode.id) as ["type-battle", "cs-quiz"]),
@@ -213,25 +218,25 @@ export const roomStateSchema = z.object({
 });
 
 export const roomClosedSchema = z.object({
-  reason: z.enum(["idle", "empty"]),
+  roomId: z.string().uuid(),
+  code: z.string().regex(ROOM_CODE_PATTERN),
+  reason: z.enum(["idle", "empty", "ended"]),
 });
 
 export const socketErrorCodeSchema = z.enum([
-  "VALIDATION_ERROR",
+  "INVALID",
   "RATE_LIMITED",
+  "SERVER_BUSY",
+  "ALREADY_IN_ROOM",
+  "NOT_IN_ROOM",
   "ROOM_NOT_FOUND",
   "ROOM_FULL",
-  "MATCH_STARTED",
-  "ALREADY_IN_ROOM",
+  "ROOM_STARTED",
+  "BANNED",
   "NOT_HOST",
-  "NOT_ENOUGH_PLAYERS",
-  "NOT_IN_ROOM",
-  "GAMES_NOT_BUILT_YET",
-  "ROOM_ENDED",
-  "ROOM_BANNED",
-  "NOT_ALLOWED",
+  "WRONG_STATE",
+  "NEED_PLAYERS",
   "PLAYERS_RECONNECTING",
-  "INTERNAL_ERROR",
 ]);
 
 export const socketErrorSchema = z.object({
@@ -257,24 +262,56 @@ export type RoomState = z.infer<typeof roomStateSchema>;
 export type SocketErrorCode = z.infer<typeof socketErrorCodeSchema>;
 export type SocketError = z.infer<typeof socketErrorSchema>;
 
+export type RoomActionAck<
+  T extends Record<string, unknown> = Record<string, never>,
+> = ({ ok: true } & T) | { ok: false; code: SocketErrorCode; message: string };
+
 export interface ClientToServerEvents {
   "room:create": (
     payload: RoomCreatePayload,
-    acknowledge?: (result: { code: string }) => void,
+    acknowledge?: (
+      result: RoomActionAck<{ code: string; snapshot: RoomState }>,
+    ) => void,
   ) => void;
-  "room:join": (payload: RoomJoinPayload) => void;
-  "room:leave": (payload: Record<string, never>) => void;
-  "room:kick": (payload: { userId: string }) => void;
-  "room:start": (payload: Record<string, never>) => void;
-  "room:rematch": (payload: Record<string, never>) => void;
+  "room:join": (
+    payload: RoomJoinPayload,
+    acknowledge?: (result: RoomActionAck<{ snapshot: RoomState }>) => void,
+  ) => void;
+  "room:leave": (
+    payload: Record<string, never>,
+    acknowledge?: (
+      result: RoomActionAck<{ snapshot: RoomState | null }>,
+    ) => void,
+  ) => void;
+  "room:kick": (
+    payload: { userId: string },
+    acknowledge?: (result: RoomActionAck<{ snapshot: RoomState }>) => void,
+  ) => void;
+  "room:start": (
+    payload: Record<string, never>,
+    acknowledge?: (result: RoomActionAck<{ snapshot: RoomState }>) => void,
+  ) => void;
+  "room:rematch": (
+    payload: Record<string, never>,
+    acknowledge?: (result: RoomActionAck<{ snapshot: RoomState }>) => void,
+  ) => void;
+  "room:sync": (
+    acknowledge?: (
+      result: RoomActionAck<{ snapshot: RoomState | null }>,
+    ) => void,
+  ) => void;
   "game:progress": (payload: GameProgressRequest) => void;
   "game:answer": (payload: GameAnswer) => void;
 }
 
 export interface ServerToClientEvents {
   "room:state": (state: RoomState) => void;
-  "room:left": (payload: { code: string }) => void;
-  "room:kicked": (payload: { message: string }) => void;
+  "room:left": (payload: { roomId: string; code: string }) => void;
+  "room:kicked": (payload: {
+    roomId: string;
+    code: string;
+    message: string;
+  }) => void;
   "room:closed": (payload: z.infer<typeof roomClosedSchema>) => void;
   error: (error: SocketError) => void;
   "game:countdown": (payload: GameCountdown) => void;

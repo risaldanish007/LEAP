@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   GAME_MODES,
   ROOM_SIZES,
@@ -9,10 +9,17 @@ import {
 import { useSocket } from "../socket/SocketProvider.js";
 
 export function CreateRoomPage() {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { socket, socketError, connectionError, connected, clearSocketError } =
-    useSocket();
+  const {
+    socket,
+    room,
+    socketError,
+    connectionError,
+    connected,
+    clearSocketError,
+    requestRoomNavigation,
+    acceptRoomSnapshot,
+  } = useSocket();
   const [size, setSize] = useState<(typeof ROOM_SIZES)[number]>(2);
   const [mode, setMode] = useState<"type-battle" | "cs-quiz">(
     searchParams.get("mode") === "cs-quiz" ? "cs-quiz" : "type-battle",
@@ -20,48 +27,39 @@ export function CreateRoomPage() {
   const [timerSeconds, setTimerSeconds] =
     useState<(typeof TIMER_OPTIONS)[number]>(60);
   const [creating, setCreating] = useState(false);
-  const [createdRoomCode, setCreatedRoomCode] = useState<string | null>(null);
-  const createSentOnSocketId = useRef<string | undefined>(undefined);
+  const [actionError, setActionError] = useState("");
+  const [actionErrorCode, setActionErrorCode] = useState<string | null>(null);
 
   useEffect(() => {
-    if (createdRoomCode) {
-      navigate(`/room/${createdRoomCode}`, { replace: true });
+    if (!connected && creating) {
+      setCreating(false);
+      setActionError("Connection lost. Please try creating the room again.");
     }
-  }, [createdRoomCode, navigate]);
-
-  useEffect(() => {
-    if (socketError) setCreating(false);
-  }, [socketError]);
-
-  useEffect(() => {
-    if (!creating || !connected || !socket) return;
-    if (createSentOnSocketId.current === socket.id) return;
-
-    createSentOnSocketId.current = socket.id;
-    if (mode === "cs-quiz") {
-      socket.emit(
-        SOCKET_EVENTS.roomCreate,
-        { mode, size, timerSeconds: null },
-        ({ code }) => setCreatedRoomCode(code),
-      );
-    } else {
-      socket.emit(
-        SOCKET_EVENTS.roomCreate,
-        { mode, size, timerSeconds },
-        ({ code }) => setCreatedRoomCode(code),
-      );
-    }
-  }, [creating, connected, socket, size, timerSeconds]);
+  }, [connected, creating]);
 
   function createRoom() {
     if (!socket || !connected) return;
     clearSocketError();
-    createSentOnSocketId.current = undefined;
-    setCreatedRoomCode(null);
+    setActionError("");
+    setActionErrorCode(null);
     setCreating(true);
+    const options =
+      mode === "cs-quiz"
+        ? { mode, size, timerSeconds: null }
+        : { mode, size, timerSeconds };
+    socket.emit(SOCKET_EVENTS.roomCreate, options, (result) => {
+      setCreating(false);
+      if (!result.ok) {
+        setActionError(result.message);
+        setActionErrorCode(result.code);
+        return;
+      }
+      acceptRoomSnapshot(result.snapshot);
+      requestRoomNavigation(result.code);
+    });
   }
 
-  const errorMessage = socketError?.message ?? connectionError;
+  const errorMessage = actionError || socketError?.message || connectionError;
 
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-5 pb-12 pt-28 sm:px-10">
@@ -113,6 +111,14 @@ export function CreateRoomPage() {
       />
 
       {errorMessage && <ErrorMessage message={errorMessage} />}
+      {actionErrorCode === "ALREADY_IN_ROOM" && room && (
+        <Link
+          className="mt-4 inline-block font-semibold text-cyan-300"
+          to={`/room/${room.code}`}
+        >
+          Open your current room ({room.code})
+        </Link>
+      )}
       <button
         className="mt-8 rounded-xl bg-cyan-300 px-6 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
         disabled={!connected || creating}
@@ -123,7 +129,7 @@ export function CreateRoomPage() {
       </button>
       {!connected && !connectionError && (
         <p className="mt-3 text-sm text-slate-400">
-          Connecting to the room server...
+          Connecting, the server may be waking up...
         </p>
       )}
     </main>

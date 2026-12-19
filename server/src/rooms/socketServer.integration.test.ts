@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { io as createClient, type Socket } from "socket.io-client";
 import {
   SOCKET_EVENTS,
+  type RoomActionAck,
   type RoomCreatePayload,
   type RoomState,
 } from "@leap/shared";
@@ -77,11 +78,11 @@ async function createRoom(
     socket.emit(
       SOCKET_EVENTS.roomCreate,
       options,
-      (result: { code: string }) => {
+      (result: RoomActionAck<{ code: string; snapshot: RoomState }>) => {
         clearTimeout(timeout);
         socket.off(SOCKET_EVENTS.error, onError);
-        if (result?.code) resolve(result.code);
-        else reject(new Error("Room creation did not return a room code."));
+        if (result.ok) resolve(result.code);
+        else reject(new Error(`Room creation failed: ${result.message}`));
       },
     );
   });
@@ -164,17 +165,23 @@ describe("Socket.IO room lifecycle integration", () => {
         await snapshot;
       }
 
-      const duplicateCreateError = waitForEvent(
-        hostSocket,
-        SOCKET_EVENTS.error,
-        (payload) =>
-          typeof payload === "object" &&
-          payload !== null &&
-          "code" in payload &&
-          payload.code === "ALREADY_IN_ROOM",
-      );
-      hostSocket.emit(SOCKET_EVENTS.roomCreate, options);
-      await expect(duplicateCreateError).resolves.toMatchObject({
+      const duplicate = await new Promise<RoomActionAck>((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error("Create ack timed out.")),
+          2_000,
+        );
+        hostSocket.emit(
+          SOCKET_EVENTS.roomCreate,
+          options,
+          (result: RoomActionAck) => {
+            clearTimeout(timeout);
+            resolve(result);
+          },
+        );
+      });
+      expect(duplicate).toMatchObject({
+        ok: false,
+        code: "ALREADY_IN_ROOM",
         message: "You are already in a room. Leave it first.",
       });
 
@@ -185,7 +192,23 @@ describe("Socket.IO room lifecycle integration", () => {
         (payload) =>
           isRoomState(payload) && payload.players.length === size - 1,
       );
-      hostSocket.emit(SOCKET_EVENTS.roomLeave, {});
+      const leaveAck = new Promise<
+        RoomActionAck<{ snapshot: RoomState | null }>
+      >((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error("Leave ack timed out.")),
+          2_000,
+        );
+        hostSocket.emit(
+          SOCKET_EVENTS.roomLeave,
+          {},
+          (result: RoomActionAck<{ snapshot: RoomState | null }>) => {
+            clearTimeout(timeout);
+            resolve(result);
+          },
+        );
+      });
+      expect(await leaveAck).toMatchObject({ ok: true });
       await hostLeft;
       const snapshot = (await remainingSnapshot) as RoomState;
       expect(snapshot.players.map((player) => player.userId)).toEqual(
@@ -213,6 +236,221 @@ describe("Socket.IO room lifecycle integration", () => {
       }
     },
   );
+
+  it("[K-07] acknowledges room actions and syncs the current snapshot", async () => {
+    profiles.clear();
+    const users = [identity(80), identity(81)];
+    users.forEach((user) => profiles.set(user.userId, user));
+    const manager = new RoomManager({
+      generateCode: () => "ACK234",
+      codeCooldownMinutes: 0,
+    });
+    httpServer = createServer();
+    handle = createSocketServer({
+      httpServer,
+      clientOrigin: "http://localhost",
+      roomManager: manager,
+      verifyToken: async (token) =>
+        profiles.has(token) ? { userId: token } : null,
+      loadProfile: async (userId) => {
+        const user = profiles.get(userId);
+        return user
+          ? { username: user.username, level: user.level, domain: user.domain }
+          : null;
+      },
+    });
+    await new Promise<void>((resolve) =>
+      httpServer!.listen(0, "127.0.0.1", resolve),
+    );
+    const address = httpServer.address();
+    if (!address || typeof address === "string")
+      throw new Error("No ephemeral port was assigned.");
+    const url = `http://127.0.0.1:${address.port}`;
+    const hostSocket = await connectClient(url, users[0]);
+    const guestSocket = await connectClient(url, users[1]);
+    clients.push(hostSocket, guestSocket);
+
+    const options: RoomCreatePayload = {
+      mode: "type-battle",
+      size: 2,
+      timerSeconds: 30,
+    };
+    const code = await createRoom(hostSocket, options);
+    const joined = await new Promise<RoomActionAck<{ snapshot: RoomState }>>(
+      (resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error("Join acknowledgement timed out.")),
+          2_000,
+        );
+        guestSocket.emit(
+          SOCKET_EVENTS.roomJoin,
+          { code },
+          (result: RoomActionAck<{ snapshot: RoomState }>) => {
+            clearTimeout(timeout);
+            resolve(result);
+          },
+        );
+      },
+    );
+    expect(joined).toMatchObject({ ok: true, snapshot: { code } });
+
+    const synced = await new Promise<
+      RoomActionAck<{ snapshot: RoomState | null }>
+    >((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error("Sync acknowledgement timed out.")),
+        2_000,
+      );
+      hostSocket.emit(
+        SOCKET_EVENTS.roomSync,
+        (result: RoomActionAck<{ snapshot: RoomState | null }>) => {
+          clearTimeout(timeout);
+          resolve(result);
+        },
+      );
+    });
+    expect(synced).toMatchObject({
+      ok: true,
+      snapshot: {
+        code,
+        players: [{ userId: users[0].userId }, { userId: users[1].userId }],
+      },
+    });
+
+    const hostTab = await connectClient(url, users[0]);
+    clients.push(hostTab);
+    expect(manager.getRoom(code)?.players).toHaveLength(2);
+    expect(manager.getSocketIdsForUser(users[0].userId)).toHaveLength(2);
+
+    const nonHostStart = await new Promise<
+      RoomActionAck<{ snapshot: RoomState }>
+    >((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error("Start acknowledgement timed out.")),
+        2_000,
+      );
+      guestSocket.emit(
+        SOCKET_EVENTS.roomStart,
+        {},
+        (result: RoomActionAck<{ snapshot: RoomState }>) => {
+          clearTimeout(timeout);
+          resolve(result);
+        },
+      );
+    });
+    expect(nonHostStart).toMatchObject({ ok: false, code: "NOT_HOST" });
+
+    const kicked = waitForEvent(guestSocket, SOCKET_EVENTS.roomKicked);
+    const kickAck = await new Promise<RoomActionAck<{ snapshot: RoomState }>>(
+      (resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error("Kick acknowledgement timed out.")),
+          2_000,
+        );
+        hostSocket.emit(
+          SOCKET_EVENTS.roomKick,
+          { userId: users[1].userId },
+          (result: RoomActionAck<{ snapshot: RoomState }>) => {
+            clearTimeout(timeout);
+            resolve(result);
+          },
+        );
+      },
+    );
+    expect(kickAck).toMatchObject({
+      ok: true,
+      snapshot: { players: [{ userId: users[0].userId }] },
+    });
+    await kicked;
+
+    const hostTabLeft = waitForEvent(hostTab, SOCKET_EVENTS.roomLeft);
+    const leaveAck = await new Promise<
+      RoomActionAck<{ snapshot: RoomState | null }>
+    >((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error("Leave acknowledgement timed out.")),
+        2_000,
+      );
+      hostSocket.emit(
+        SOCKET_EVENTS.roomLeave,
+        {},
+        (result: RoomActionAck<{ snapshot: RoomState | null }>) => {
+          clearTimeout(timeout);
+          resolve(result);
+        },
+      );
+    });
+    expect(leaveAck).toMatchObject({ ok: true, snapshot: null });
+    await hostTabLeft;
+    expect(manager.getDebugSnapshot()).toMatchObject({
+      roomCount: 0,
+      roomLookups: 0,
+    });
+  });
+
+  it("[C-07] allows only one parallel join for the last seat", async () => {
+    profiles.clear();
+    const users = [identity(70), identity(71), identity(72)];
+    users.forEach((user) => profiles.set(user.userId, user));
+    const manager = new RoomManager({
+      generateCode: () => "RACE23",
+      codeCooldownMinutes: 0,
+    });
+    httpServer = createServer();
+    handle = createSocketServer({
+      httpServer,
+      clientOrigin: "http://localhost",
+      roomManager: manager,
+      verifyToken: async (token) =>
+        profiles.has(token) ? { userId: token } : null,
+      loadProfile: async (userId) => {
+        const user = profiles.get(userId);
+        return user
+          ? { username: user.username, level: user.level, domain: user.domain }
+          : null;
+      },
+    });
+    await new Promise<void>((resolve) =>
+      httpServer!.listen(0, "127.0.0.1", resolve),
+    );
+    const address = httpServer.address();
+    if (!address || typeof address === "string")
+      throw new Error("No ephemeral port was assigned.");
+    const url = `http://127.0.0.1:${address.port}`;
+    const hostSocket = await connectClient(url, users[0]);
+    const firstGuest = await connectClient(url, users[1]);
+    const secondGuest = await connectClient(url, users[2]);
+    clients.push(hostSocket, firstGuest, secondGuest);
+    const code = await createRoom(hostSocket, {
+      mode: "type-battle",
+      size: 2,
+      timerSeconds: 30,
+    });
+
+    const join = (socket: Socket) =>
+      new Promise<RoomActionAck<{ snapshot: RoomState }>>((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error("Parallel join acknowledgement timed out.")),
+          2_000,
+        );
+        socket.emit(
+          SOCKET_EVENTS.roomJoin,
+          { code },
+          (result: RoomActionAck<{ snapshot: RoomState }>) => {
+            clearTimeout(timeout);
+            resolve(result);
+          },
+        );
+      });
+    const outcomes = await Promise.all([join(firstGuest), join(secondGuest)]);
+
+    expect(outcomes.filter((result) => result.ok)).toHaveLength(1);
+    expect(outcomes.filter((result) => !result.ok)).toMatchObject([
+      { code: "ROOM_FULL" },
+    ]);
+    expect(manager.getRoom(code)?.players).toHaveLength(2);
+    expect(manager.hasConsistentMembership()).toBe(true);
+  });
 
   it("expires a disconnected host seat and closes an idle room over real sockets", async () => {
     profiles.clear();
@@ -278,7 +516,11 @@ describe("Socket.IO room lifecycle integration", () => {
 
     const closed = waitForEvent(clients[1], SOCKET_EVENTS.roomClosed);
     manager.cleanupIdleRooms(Date.now() + 30 * 60_000);
-    expect(await closed).toEqual({ reason: "idle" });
+    expect(await closed).toMatchObject({
+      reason: "idle",
+      code,
+      roomId: expect.any(String),
+    });
     expect(manager.getRoom(code)).toBeNull();
   });
 });

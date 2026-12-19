@@ -1,5 +1,5 @@
 ﻿import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import {
   QUIZ_ROUND_SECONDS,
   QUIZ_TARGET_SCORE,
@@ -19,7 +19,6 @@ export function GamePage() {
 
 function CsQuizView() {
   const { code: rawCode = "" } = useParams();
-  const navigate = useNavigate();
   const { session } = useAuth();
   const {
     socket,
@@ -34,27 +33,55 @@ function CsQuizView() {
     gameScores,
     countdown,
     clearGameEnd,
-    clearRoom,
+    acceptRoomSnapshot,
   } = useSocket();
   const [now, setNow] = useState(Date.now());
   const [answer, setAnswer] = useState("");
   const [clockOffset, setClockOffset] = useState(0);
+  const [actionError, setActionError] = useState("");
+  const [joiningError, setJoiningError] = useState("");
+  const [leaving, setLeaving] = useState(false);
+  const [rematching, setRematching] = useState(false);
+  const attemptedJoinCode = useRef<string | null>(null);
   const roomCode = roomJoinSchema.safeParse({ code: rawCode }).success
     ? roomJoinSchema.parse({ code: rawCode }).code
     : "";
   const activeRoom = room?.code === roomCode ? room : null;
 
+  useEffect(() => {
+    attemptedJoinCode.current = null;
+    setJoiningError("");
+  }, [roomCode]);
+
+  useEffect(() => {
+    if (connected || (!leaving && !rematching)) return;
+    setLeaving(false);
+    setRematching(false);
+    setActionError("Connection lost. Please try that room action again.");
+  }, [connected, leaving, rematching]);
+
   function leaveMatch() {
-    if (!socket || !activeRoom) return;
-    socket.emit(SOCKET_EVENTS.roomLeave, {});
-    clearRoom();
-    navigate("/", { replace: true });
+    if (!socket || !activeRoom || leaving) return;
+    setActionError("");
+    setLeaving(true);
+    socket.emit(SOCKET_EVENTS.roomLeave, {}, (result) => {
+      setLeaving(false);
+      if (!result.ok) setActionError(result.message);
+    });
   }
 
   useEffect(() => {
     if (!connected || !socket || !roomCode || activeRoom) return;
-    if (!socketError) socket.emit(SOCKET_EVENTS.roomJoin, { code: roomCode });
-  }, [connected, socket, roomCode, activeRoom, socketError]);
+    if (attemptedJoinCode.current === roomCode) return;
+    attemptedJoinCode.current = roomCode;
+    socket.emit(SOCKET_EVENTS.roomJoin, { code: roomCode }, (result) => {
+      if (!result.ok) {
+        setJoiningError(result.message);
+        return;
+      }
+      acceptRoomSnapshot(result.snapshot);
+    });
+  }, [connected, socket, roomCode, activeRoom, acceptRoomSnapshot]);
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 50);
     return () => window.clearInterval(interval);
@@ -63,10 +90,6 @@ function CsQuizView() {
     if (gameQuestion) setClockOffset(gameQuestion.serverNow - Date.now());
     else if (countdown) setClockOffset(countdown.serverNow - Date.now());
   }, [gameQuestion, countdown]);
-  useEffect(() => {
-    if (activeRoom?.status === "lobby" && !gameEnd)
-      navigate(`/room/${activeRoom.code}`, { replace: true });
-  }, [activeRoom?.status, activeRoom?.code, gameEnd, navigate]);
   const serverNow = now + clockOffset;
   const startsIn = countdown ? Math.max(0, countdown.startsAt - serverNow) : 0;
   const remainingMs = gameQuestion
@@ -81,11 +104,7 @@ function CsQuizView() {
       activeRoom?.players.some((player) => player.userId === score.userId),
   );
 
-  if (
-    !roomCode ||
-    socketError?.code === "ROOM_NOT_FOUND" ||
-    socketError?.code === "ROOM_ENDED"
-  )
+  if (!roomCode || socketError?.code === "ROOM_NOT_FOUND")
     return (
       <GameMessage
         title="Room ended"
@@ -96,7 +115,7 @@ function CsQuizView() {
     return (
       <GameMessage
         title="Rejoining match"
-        message={connectionError ?? "Connecting to the room..."}
+        message={joiningError || connectionError || "Connecting to the room..."}
       />
     );
   if (
@@ -111,9 +130,21 @@ function CsQuizView() {
         gameEnd={gameEnd}
         userId={session?.user.id ?? ""}
         onBackToLobby={() => {
-          socket?.emit(SOCKET_EVENTS.roomRematch, {});
-          clearGameEnd();
+          if (!socket || rematching) return;
+          setActionError("");
+          setRematching(true);
+          socket.emit(SOCKET_EVENTS.roomRematch, {}, (result) => {
+            setRematching(false);
+            if (!result.ok) {
+              setActionError(result.message);
+              return;
+            }
+            acceptRoomSnapshot(result.snapshot);
+            clearGameEnd();
+          });
         }}
+        actionError={actionError}
+        pending={rematching}
       />
     );
   if (activeRoom.status === "results")
@@ -265,17 +296,22 @@ function CsQuizView() {
       <button
         className="mt-6 inline-block text-sm font-medium text-slate-400 hover:text-white"
         onClick={leaveMatch}
+        disabled={leaving}
         type="button"
       >
-        Leave match
+        {leaving ? "Leaving..." : "Leave match"}
       </button>
+      {actionError && (
+        <p role="alert" className="mt-3 text-sm text-rose-200">
+          {actionError}
+        </p>
+      )}
     </main>
   );
 }
 
 function TypeBattleView() {
   const { code: rawCode = "" } = useParams();
-  const navigate = useNavigate();
   const { session } = useAuth();
   const {
     socket,
@@ -288,12 +324,16 @@ function TypeBattleView() {
     gameProgress,
     gameEnd,
     clearGameEnd,
-    clearRoom,
+    acceptRoomSnapshot,
   } = useSocket();
   const [now, setNow] = useState(Date.now());
   const [typed, setTyped] = useState(0);
   const [wrong, setWrong] = useState(false);
   const [clockOffset, setClockOffset] = useState(0);
+  const [actionError, setActionError] = useState("");
+  const [leaving, setLeaving] = useState(false);
+  const [rematching, setRematching] = useState(false);
+  const attemptedJoinCode = useRef<string | null>(null);
   const lastSentAt = useRef(0);
   const pendingProgress = useRef<number | null>(null);
   const roomCode = roomJoinSchema.safeParse({ code: rawCode }).success
@@ -301,17 +341,37 @@ function TypeBattleView() {
     : "";
   const activeRoom = room?.code === roomCode ? room : null;
 
+  useEffect(() => {
+    attemptedJoinCode.current = null;
+    setActionError("");
+  }, [roomCode]);
+
+  useEffect(() => {
+    if (connected || (!leaving && !rematching)) return;
+    setLeaving(false);
+    setRematching(false);
+    setActionError("Connection lost. Please try that room action again.");
+  }, [connected, leaving, rematching]);
+
   function leaveMatch() {
-    if (!socket || !activeRoom) return;
-    socket.emit(SOCKET_EVENTS.roomLeave, {});
-    clearRoom();
-    navigate("/", { replace: true });
+    if (!socket || !activeRoom || leaving) return;
+    setActionError("");
+    setLeaving(true);
+    socket.emit(SOCKET_EVENTS.roomLeave, {}, (result) => {
+      setLeaving(false);
+      if (!result.ok) setActionError(result.message);
+    });
   }
 
   useEffect(() => {
     if (!connected || !socket || !roomCode || activeRoom) return;
-    if (!socketError) socket.emit(SOCKET_EVENTS.roomJoin, { code: roomCode });
-  }, [connected, socket, roomCode, activeRoom, socketError]);
+    if (attemptedJoinCode.current === roomCode) return;
+    attemptedJoinCode.current = roomCode;
+    socket.emit(SOCKET_EVENTS.roomJoin, { code: roomCode }, (result) => {
+      if (!result.ok) setActionError(result.message);
+      else acceptRoomSnapshot(result.snapshot);
+    });
+  }, [connected, socket, roomCode, activeRoom, acceptRoomSnapshot]);
 
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 50);
@@ -321,11 +381,6 @@ function TypeBattleView() {
   useEffect(() => {
     if (countdown) setClockOffset(countdown.serverNow - Date.now());
   }, [countdown]);
-
-  useEffect(() => {
-    if (activeRoom?.status === "lobby" && !gameEnd)
-      navigate(`/room/${activeRoom.code}`, { replace: true });
-  }, [activeRoom?.status, activeRoom?.code, gameEnd, navigate]);
 
   useEffect(() => {
     if (gameProgress && session?.user.id) {
@@ -402,11 +457,7 @@ function TypeBattleView() {
     }
   }
 
-  if (
-    !roomCode ||
-    socketError?.code === "ROOM_NOT_FOUND" ||
-    socketError?.code === "ROOM_ENDED"
-  ) {
+  if (!roomCode || socketError?.code === "ROOM_NOT_FOUND") {
     return (
       <GameMessage
         title="Room ended"
@@ -433,9 +484,21 @@ function TypeBattleView() {
         gameEnd={gameEnd}
         userId={session?.user.id ?? ""}
         onBackToLobby={() => {
-          socket?.emit(SOCKET_EVENTS.roomRematch, {});
-          clearGameEnd();
+          if (!socket || rematching) return;
+          setActionError("");
+          setRematching(true);
+          socket.emit(SOCKET_EVENTS.roomRematch, {}, (result) => {
+            setRematching(false);
+            if (!result.ok) {
+              setActionError(result.message);
+              return;
+            }
+            acceptRoomSnapshot(result.snapshot);
+            clearGameEnd();
+          });
         }}
+        actionError={actionError}
+        pending={rematching}
       />
     );
   }
@@ -563,10 +626,16 @@ function TypeBattleView() {
       <button
         className="mt-6 inline-block text-sm font-medium text-slate-400 hover:text-white"
         onClick={leaveMatch}
+        disabled={leaving}
         type="button"
       >
-        Leave match
+        {leaving ? "Leaving..." : "Leave match"}
       </button>
+      {actionError && (
+        <p role="alert" className="mt-3 text-sm text-rose-200">
+          {actionError}
+        </p>
+      )}
     </main>
   );
 }
@@ -577,12 +646,16 @@ function Results({
   gameEnd,
   userId,
   onBackToLobby,
+  actionError,
+  pending,
 }: {
   code: string;
   mode: "type-battle" | "cs-quiz";
   gameEnd: GameEnd;
   userId: string;
   onBackToLobby: () => void;
+  actionError: string;
+  pending: boolean;
 }) {
   const savedResults = gameEnd.xpSaved ? gameEnd.results : [];
   return (
@@ -608,6 +681,7 @@ function Results({
             >
               <span className="font-semibold text-white">
                 #{result.placement} {result.username}
+                {result.left ? " - Left" : ""}
                 {result.forfeited ? " - Forfeited" : ""}
               </span>
               <span className="text-sm text-slate-300">
@@ -638,10 +712,16 @@ function Results({
       <button
         className="mt-7 rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200"
         onClick={onBackToLobby}
+        disabled={pending}
         type="button"
       >
-        Back to lobby
+        {pending ? "Returning..." : "Back to lobby"}
       </button>
+      {actionError && (
+        <p role="alert" className="mt-3 text-sm text-rose-200">
+          {actionError}
+        </p>
+      )}
     </main>
   );
 }

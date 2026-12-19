@@ -1,10 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { roomJoinSchema, SOCKET_EVENTS } from "@leap/shared";
 import { useSocket } from "../socket/SocketProvider.js";
 
 export function JoinRoomPage() {
-  const navigate = useNavigate();
   const {
     socket,
     room,
@@ -12,26 +11,20 @@ export function JoinRoomPage() {
     connectionError,
     connected,
     clearSocketError,
+    requestRoomNavigation,
+    acceptRoomSnapshot,
   } = useSocket();
   const [code, setCode] = useState("");
-  const [pendingCode, setPendingCode] = useState<string | null>(null);
+  const [joining, setJoining] = useState(false);
   const [formError, setFormError] = useState("");
+  const [formErrorCode, setFormErrorCode] = useState<string | null>(null);
 
   useEffect(() => {
-    if (pendingCode && room?.code === pendingCode) {
-      navigate(`/room/${room.code}`, { replace: true });
+    if (!connected && joining) {
+      setJoining(false);
+      setFormError("Connection lost. Please try joining the room again.");
     }
-  }, [pendingCode, room, navigate]);
-
-  useEffect(() => {
-    if (socketError) setPendingCode(null);
-  }, [socketError]);
-
-  useEffect(() => {
-    if (!pendingCode || !connected || !socket || socketError) return;
-    if (room?.code === pendingCode) return;
-    socket.emit(SOCKET_EVENTS.roomJoin, { code: pendingCode });
-  }, [pendingCode, connected, socket, socketError, room]);
+  }, [connected, joining]);
 
   function joinRoom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -42,14 +35,31 @@ export function JoinRoomPage() {
       );
       return;
     }
-    if (!socket || !connected) {
-      setFormError(connectionError ?? "Connecting to the room server...");
+    if (!socket || !connected || joining) {
+      setFormError(
+        connectionError ?? "Connecting, the server may be waking up...",
+      );
       return;
     }
 
     clearSocketError();
     setFormError("");
-    setPendingCode(parsed.data.code);
+    setFormErrorCode(null);
+    setJoining(true);
+    socket.emit(
+      SOCKET_EVENTS.roomJoin,
+      { code: parsed.data.code },
+      (result) => {
+        setJoining(false);
+        if (!result.ok) {
+          setFormError(result.message);
+          setFormErrorCode(result.code);
+          return;
+        }
+        acceptRoomSnapshot(result.snapshot);
+        requestRoomNavigation(result.snapshot.code);
+      },
+    );
   }
 
   const errorMessage = formError || socketError?.message || connectionError;
@@ -83,7 +93,6 @@ export function JoinRoomPage() {
           maxLength={6}
           onChange={(event) => {
             setCode(event.target.value.toUpperCase());
-            setPendingCode(null);
             setFormError("");
           }}
           placeholder="ABC234"
@@ -95,13 +104,18 @@ export function JoinRoomPage() {
             {errorMessage}
           </p>
         )}
+        {formErrorCode === "ALREADY_IN_ROOM" && room && (
+          <Link
+            className="mt-4 inline-block font-semibold text-cyan-300 hover:text-cyan-200"
+            to={`/room/${room.code}`}
+          >
+            Open your current room ({room.code})
+          </Link>
+        )}
         {socketError &&
-          [
-            "ROOM_NOT_FOUND",
-            "ROOM_FULL",
-            "MATCH_STARTED",
-            "ROOM_BANNED",
-          ].includes(socketError.code) && (
+          ["ROOM_NOT_FOUND", "ROOM_FULL", "ROOM_STARTED", "BANNED"].includes(
+            socketError.code,
+          ) && (
             <Link
               className="mt-4 inline-block font-semibold text-cyan-300 hover:text-cyan-200"
               to="/"
@@ -111,10 +125,10 @@ export function JoinRoomPage() {
           )}
         <button
           className="mt-5 w-full rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
-          disabled={!connected || pendingCode !== null}
+          disabled={!connected || joining}
           type="submit"
         >
-          {pendingCode ? "Joining..." : "Join room"}
+          {joining ? "Joining..." : "Join room"}
         </button>
       </form>
     </main>

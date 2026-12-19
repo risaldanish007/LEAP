@@ -1,12 +1,16 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import {
+  MAX_CONCURRENT_ROOMS,
   LOBBY_IDLE_MINUTES,
   GAME_COUNTDOWN_SECONDS,
   MIN_PLAYERS_TO_START,
   RECONNECT_GRACE_SECONDS,
+  ROOM_ACTION_WINDOW_MS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_COOLDOWN_MINUTES,
   ROOM_CODE_LENGTH,
+  ROOM_CREATE_LIMIT,
+  ROOM_JOIN_LIMIT,
   ROOM_SIZES,
   type DomainId,
   type GameEnd,
@@ -42,6 +46,8 @@ interface RoomMember extends Omit<RoomPlayer, "isHost" | "connected"> {
 }
 
 interface ManagedRoom {
+  roomId: string;
+  version: number;
   code: string;
   hostId: string;
   mode: RoomCreatePayload["mode"];
@@ -52,10 +58,13 @@ interface ManagedRoom {
   bannedUserIds: Set<string>;
   rematchUserIds: Set<string>;
   lastGameEnd: GameEnd | null;
+  resultByUser: Map<string, GameEnd>;
+  leftUserIds: Set<string>;
   notice: string | null;
   lastActivityAt: number;
   game?: Game;
   gameTimer?: ReturnType<typeof setInterval>;
+  idleTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface RoomManagerOptions {
@@ -65,9 +74,11 @@ interface RoomManagerOptions {
   saveMatch?: (input: MatchSaveInput) => Promise<MatchSaveOutcome>;
   reconnectGraceSeconds?: number;
   codeCooldownMinutes?: number;
+  maxRooms?: number;
+  generateRoomId?: () => string;
 }
 
-export type RoomCloseReason = "idle" | "empty";
+export type RoomCloseReason = "idle" | "empty" | "ended";
 
 export type RoomGameEvent =
   | { type: "room"; code: string; event: string; payload: unknown }
@@ -80,6 +91,11 @@ export type RoomGameEvent =
     };
 
 export interface RoomChange {
+  roomId: string;
+  version: number;
+  event: string;
+  userId: string | null;
+  reason: string;
   code: string;
   state: RoomState | null;
   closed: boolean;
@@ -104,6 +120,8 @@ export class RoomManager {
   private readonly socketsByUser = new Map<string, Set<string>>();
   private readonly userBySocket = new Map<string, string>();
   private readonly closedCodes = new Map<string, number>();
+  private readonly versionsByRoomId = new Map<string, number>();
+  private readonly userActionHistory = new Map<string, Map<string, number[]>>();
   private readonly listeners = new Set<(code: string) => void>();
   private readonly changeListeners = new Set<(change: RoomChange) => void>();
   private readonly gameListeners = new Set<(event: RoomGameEvent) => void>();
@@ -111,6 +129,8 @@ export class RoomManager {
   private readonly now: () => number;
   private readonly reconnectGraceMs: number;
   private readonly codeCooldownMs: number;
+  private readonly maxRooms: number;
+  private readonly generateRoomId: () => string;
   private readonly gameFactory: GameFactory;
   private readonly saveMatch: (
     input: MatchSaveInput,
@@ -123,6 +143,8 @@ export class RoomManager {
       (options.reconnectGraceSeconds ?? RECONNECT_GRACE_SECONDS) * 1000;
     this.codeCooldownMs =
       (options.codeCooldownMinutes ?? ROOM_CODE_COOLDOWN_MINUTES) * 60_000;
+    this.maxRooms = options.maxRooms ?? MAX_CONCURRENT_ROOMS;
+    this.generateRoomId = options.generateRoomId ?? randomUUID;
     this.gameFactory =
       options.gameFactory ??
       (() => {
@@ -151,7 +173,7 @@ export class RoomManager {
   connect(identity: RoomIdentity, socketId: string): RoomState | null {
     const currentOwner = this.userBySocket.get(socketId);
     if (currentOwner && currentOwner !== identity.userId) {
-      throw new RoomManagerError("INTERNAL_ERROR", "Socket identity changed.");
+      throw new RoomManagerError("INVALID", "Socket identity changed.");
     }
     this.trackSocket(identity.userId, socketId);
 
@@ -162,13 +184,8 @@ export class RoomManager {
     if (!room || !member) return null;
 
     const wasDisconnected = member.sockets.size === 0;
-    member.sockets.add(socketId);
-    if (member.disconnectTimer) clearTimeout(member.disconnectTimer);
-    member.disconnectTimer = null;
-    member.username = identity.username;
-    member.level = identity.level;
-    member.domain = identity.domain;
-    if (wasDisconnected) this.notify(room.code);
+    this.addToRoom(room, identity, socketId, "reconnected");
+    if (!wasDisconnected) return this.toRoomState(room);
     return this.toRoomState(room);
   }
 
@@ -184,27 +201,35 @@ export class RoomManager {
   ): RoomState {
     this.assertValidCreateOptions(options);
     if (this.roomByUser.has(identity.userId)) this.throwAlreadyInRoom();
-    this.trackSocket(identity.userId, socketId);
+    if (this.rooms.size >= this.maxRooms) {
+      throw new RoomManagerError(
+        "SERVER_BUSY",
+        "The room server is full. Try again later.",
+      );
+    }
 
     const code = this.createUniqueCode();
     const now = this.now();
     const room: ManagedRoom = {
+      roomId: this.generateRoomId(),
+      version: 0,
       code,
       hostId: identity.userId,
       mode: options.mode,
       size: options.size,
       timerSeconds: options.timerSeconds,
       status: "lobby",
-      players: [this.makeMember(identity, socketId, now)],
+      players: [],
       bannedUserIds: new Set(),
       rematchUserIds: new Set(),
       lastGameEnd: null,
+      resultByUser: new Map(),
+      leftUserIds: new Set(),
       notice: null,
       lastActivityAt: now,
     };
     this.rooms.set(code, room);
-    this.roomByUser.set(identity.userId, code);
-    this.notify(code);
+    this.addToRoom(room, identity, socketId, "created");
     return this.toRoomState(room);
   }
 
@@ -218,15 +243,18 @@ export class RoomManager {
       );
     }
     if (room.bannedUserIds.has(identity.userId)) {
-      throw new RoomManagerError(
-        "ROOM_BANNED",
-        "You were removed from this room.",
-      );
+      throw new RoomManagerError("BANNED", "You were removed from this room.");
     }
-    if (this.roomByUser.has(identity.userId)) this.throwAlreadyInRoom();
+    const currentCode = this.roomByUser.get(identity.userId);
+    if (currentCode) {
+      if (currentCode === code) {
+        return this.connect(identity, socketId) ?? this.toRoomState(room);
+      }
+      this.throwAlreadyInRoom();
+    }
     if (room.status !== "lobby") {
       throw new RoomManagerError(
-        "MATCH_STARTED",
+        "ROOM_STARTED",
         "This room has already started.",
       );
     }
@@ -234,12 +262,7 @@ export class RoomManager {
       throw new RoomManagerError("ROOM_FULL", "This room is full.");
     }
 
-    this.trackSocket(identity.userId, socketId);
-    room.players.push(this.makeMember(identity, socketId, this.now()));
-    room.lastActivityAt = this.now();
-    room.notice = null;
-    this.roomByUser.set(identity.userId, code);
-    this.notify(code);
+    this.addToRoom(room, identity, socketId, "joined");
     return this.toRoomState(room);
   }
 
@@ -259,12 +282,12 @@ export class RoomManager {
     this.requireHost(room, hostId);
     if (room.status !== "lobby") {
       throw new RoomManagerError(
-        "MATCH_STARTED",
+        "WRONG_STATE",
         "Players can only be removed from the lobby.",
       );
     }
     if (hostId === targetUserId) {
-      throw new RoomManagerError("NOT_ALLOWED", "You cannot remove yourself.");
+      throw new RoomManagerError("INVALID", "You cannot remove yourself.");
     }
     const member = room.players.find(
       (player) => player.userId === targetUserId,
@@ -279,7 +302,7 @@ export class RoomManager {
     const state = this.removeFromRoom(room, member, targetUserId);
     if (!state)
       throw new RoomManagerError(
-        "INTERNAL_ERROR",
+        "SERVER_BUSY",
         "The room unexpectedly closed.",
       );
     return state;
@@ -293,11 +316,16 @@ export class RoomManager {
         "Only the host can start the match.",
       );
     }
-    if (room.status !== "lobby") return this.toRoomState(room);
+    if (room.status !== "lobby") {
+      throw new RoomManagerError(
+        "WRONG_STATE",
+        "The room is not in the lobby.",
+      );
+    }
     if (room.players.length < MIN_PLAYERS_TO_START) {
       throw new RoomManagerError(
-        "NOT_ENOUGH_PLAYERS",
-        "At least 2 players are required to start.",
+        "NEED_PLAYERS",
+        "Need at least 2 players to start.",
       );
     }
     if (room.players.some((player) => player.sockets.size === 0)) {
@@ -316,16 +344,25 @@ export class RoomManager {
       }),
     );
     const finalizeOnce = createMatchFinalizer(this.saveMatch);
+    const roomId = room.roomId;
     let finalized = false;
     let game: Game | null = null;
     const events: GameEvents = {
       room: (event, payload) => {
-        if (game && this.isCurrentGame(room, game)) {
+        if (game && this.isCurrentGame(room, game, roomId)) {
           this.emitGame({ type: "room", code: room.code, event, payload });
         }
       },
       player: (targetUserId, event, payload) => {
-        if (game && this.isCurrentGame(room, game)) {
+        const target = room.players.find(
+          (player) => player.userId === targetUserId,
+        );
+        if (
+          game &&
+          this.isCurrentGame(room, game, roomId) &&
+          target &&
+          !target.forfeited
+        ) {
           this.emitGame({
             type: "player",
             code: room.code,
@@ -336,13 +373,22 @@ export class RoomManager {
         }
       },
       status: (status) => {
-        if (!game || !this.isCurrentGame(room, game) || status === "results")
+        if (
+          !game ||
+          !this.isCurrentGame(room, game, roomId) ||
+          status === "results"
+        )
           return;
         this.transitionStatus(room, status);
-        this.notify(room.code);
+        this.notify(room.code, {
+          event: status,
+          userId: null,
+          reason: `game_${status}`,
+        });
       },
       end: (results, endReason) => {
-        if (!game || finalized || !this.isCurrentGame(room, game)) return;
+        if (!game || finalized || !this.isCurrentGame(room, game, roomId))
+          return;
         const participantSnapshot = Object.freeze(
           results.map((result) => Object.freeze({ ...result })),
         );
@@ -359,11 +405,17 @@ export class RoomManager {
         finalized = true;
         void finalizeOnce(matchSnapshot)
           .then((outcome) =>
-            this.publishGameEnd(room, game!, participantSnapshot, outcome),
+            this.publishGameEnd(
+              room,
+              game!,
+              roomId,
+              participantSnapshot,
+              outcome,
+            ),
           )
           .catch((error: unknown) => {
             console.error("Could not finalize the match results.", error);
-            this.publishGameEnd(room, game!, participantSnapshot, {
+            this.publishGameEnd(room, game!, roomId, participantSnapshot, {
               xpSaved: false,
               players: [],
             });
@@ -374,15 +426,18 @@ export class RoomManager {
     game = this.gameFactory(room.mode, events);
     room.game = game;
     room.lastGameEnd = null;
+    room.resultByUser.clear();
+    room.leftUserIds.clear();
     room.rematchUserIds.clear();
     room.notice = null;
     room.lastActivityAt = this.now();
+    this.clearIdleTimer(room);
     this.transitionStatus(room, "countdown");
-    this.notify(room.code);
+    this.notify(room.code, { event: "started", userId, reason: "host_start" });
     const startsAt = this.now() + GAME_COUNTDOWN_SECONDS * 1000;
     game.start(playersAtStart, { timerSeconds: room.timerSeconds }, startsAt);
     room.gameTimer = setInterval(() => {
-      if (!this.isCurrentGame(room, game!)) return;
+      if (!this.isCurrentGame(room, game!, roomId)) return;
       game!.tick(this.now());
       if (game!.isFinished() && room.gameTimer) {
         clearInterval(room.gameTimer);
@@ -395,13 +450,27 @@ export class RoomManager {
 
   gameProgress(userId: string, payload: unknown): void {
     const room = this.getManagedRoomForUser(userId);
-    if (room?.status === "playing" && room.game)
+    if (!room) return;
+    const member = room.players.find((player) => player.userId === userId);
+    if (!member || member.forfeited)
+      throw new RoomManagerError(
+        "NOT_IN_ROOM",
+        "You are not an active player.",
+      );
+    if (room.status === "playing" && room.game)
       room.game.onPlayerEvent(userId, payload);
   }
 
   gameAnswer(userId: string, payload: unknown): void {
     const room = this.getManagedRoomForUser(userId);
-    if (room?.status === "playing" && room.game)
+    if (!room) return;
+    const member = room.players.find((player) => player.userId === userId);
+    if (!member || member.forfeited)
+      throw new RoomManagerError(
+        "NOT_IN_ROOM",
+        "You are not an active player.",
+      );
+    if (room.status === "playing" && room.game)
       room.game.onPlayerEvent(userId, payload);
   }
 
@@ -409,17 +478,24 @@ export class RoomManager {
   rematch(userId: string): RoomState {
     const room = this.getRoomForUserOrThrow(userId);
     if (room.rematchUserIds.has(userId)) return this.toRoomState(room);
+    if (room.status === "lobby" && !room.resultByUser.has(userId))
+      return this.toRoomState(room);
     if (room.status === "results") {
       this.transitionStatus(room, "lobby");
       this.clearGameTimer(room);
       room.game = undefined;
       room.notice = null;
     } else if (room.status !== "lobby") {
-      return this.toRoomState(room);
+      throw new RoomManagerError("WRONG_STATE", "The match has not ended yet.");
     }
     room.rematchUserIds.add(userId);
     room.lastActivityAt = this.now();
-    this.notify(room.code);
+    this.refreshIdleTimer(room);
+    this.notify(room.code, {
+      event: "rematch",
+      userId,
+      reason: "player_rematch",
+    });
     return this.toRoomState(room);
   }
 
@@ -441,14 +517,28 @@ export class RoomManager {
       const currentMember = currentRoom?.players.find(
         (player) => player.userId === userId,
       );
-      if (!currentRoom || !currentMember || currentMember.sockets.size > 0)
+      if (
+        !currentRoom ||
+        currentRoom.roomId !== room.roomId ||
+        !currentMember ||
+        currentMember.sockets.size > 0
+      )
         return;
       this.removeFromRoom(currentRoom, currentMember);
     }, this.reconnectGraceMs);
     member.disconnectTimer.unref?.();
 
-    if (room.hostId === userId) this.passHost(room, userId);
-    this.notify(room.code);
+    if (
+      room.hostId === userId &&
+      room.players.some((player) => player.sockets.size > 0)
+    ) {
+      this.passHost(room, userId, true);
+    }
+    this.notify(room.code, {
+      event: "disconnected",
+      userId,
+      reason: "last_socket_disconnected",
+    });
     return this.toRoomState(room);
   }
 
@@ -460,7 +550,7 @@ export class RoomManager {
   getGameEndForUser(userId: string): GameEnd | null {
     const room = this.getManagedRoomForUser(userId);
     if (!room || room.rematchUserIds.has(userId)) return null;
-    return room.lastGameEnd;
+    return room.resultByUser.get(userId) ?? null;
   }
 
   getRoom(codeInput: string): RoomState | null {
@@ -479,6 +569,58 @@ export class RoomManager {
 
   getSocketIdsForUser(userId: string): string[] {
     return [...(this.socketsByUser.get(userId) ?? [])];
+  }
+
+  takeUserAction(userId: string, action: "create" | "join"): boolean {
+    const limits = action === "create" ? ROOM_CREATE_LIMIT : ROOM_JOIN_LIMIT;
+    const now = this.now();
+    for (const [trackedUserId, trackedActions] of this.userActionHistory) {
+      for (const [trackedAction, timestamps] of trackedActions) {
+        const fresh = timestamps.filter(
+          (time) => now - time < ROOM_ACTION_WINDOW_MS,
+        );
+        if (fresh.length > 0) trackedActions.set(trackedAction, fresh);
+        else trackedActions.delete(trackedAction);
+      }
+      if (trackedActions.size === 0)
+        this.userActionHistory.delete(trackedUserId);
+    }
+    const history =
+      this.userActionHistory.get(userId) ?? new Map<string, number[]>();
+    const recent = (history.get(action) ?? []).filter(
+      (time) => now - time < ROOM_ACTION_WINDOW_MS,
+    );
+    if (recent.length >= limits) return false;
+    recent.push(now);
+    history.set(action, recent);
+    this.userActionHistory.set(userId, history);
+    return true;
+  }
+
+  getDebugSnapshot(): {
+    roomCount: number;
+    roomLookups: number;
+    socketLookups: number;
+    timers: number;
+    banSets: number;
+  } {
+    let timers = 0;
+    let banSets = 0;
+    for (const room of this.rooms.values()) {
+      if (room.idleTimer) timers += 1;
+      if (room.gameTimer) timers += 1;
+      for (const member of room.players) {
+        if (member.disconnectTimer) timers += 1;
+      }
+      if (room.bannedUserIds.size > 0) banSets += 1;
+    }
+    return {
+      roomCount: this.rooms.size,
+      roomLookups: this.roomByUser.size,
+      socketLookups: this.userBySocket.size,
+      timers,
+      banSets,
+    };
   }
 
   hasConnectedPlayer(userId: string): boolean {
@@ -505,12 +647,21 @@ export class RoomManager {
     const seenSockets = new Set<string>();
     for (const [code, room] of this.rooms) {
       if (room.code !== code) throw new Error(`Room key mismatch for ${code}.`);
+      if (!room.roomId || room.version < 1)
+        throw new Error(`Room identity/version invalid for ${code}.`);
+      if (this.versionsByRoomId.get(room.roomId) !== room.version)
+        throw new Error(`Room version history mismatch for ${code}.`);
       if (room.players.length === 0)
         throw new Error(`Empty room ${code} is live.`);
       if (!(ROOM_SIZES as readonly number[]).includes(room.size))
         throw new Error(`Invalid capacity in ${code}.`);
       if (room.players.length > room.size)
         throw new Error(`Room ${code} exceeds capacity.`);
+      if (
+        room.players.filter((player) => player.userId === room.hostId)
+          .length !== 1
+      )
+        throw new Error(`Room ${code} does not have exactly one host member.`);
       const memberIds = new Set<string>();
       for (const member of room.players) {
         if (memberIds.has(member.userId) || seenUsers.has(member.userId)) {
@@ -610,6 +761,12 @@ export class RoomManager {
   ): RoomState | null {
     const priorStatus = room.status;
     const removedSocketIds = [...member.sockets];
+    const wasPlaying = priorStatus === "countdown" || priorStatus === "playing";
+    if (wasPlaying) room.leftUserIds.add(member.userId);
+    if (priorStatus === "results") {
+      room.leftUserIds.add(member.userId);
+      this.markPlayerLeftInResults(room, member.userId);
+    }
     if (member.disconnectTimer) clearTimeout(member.disconnectTimer);
     member.disconnectTimer = null;
     member.sockets.clear();
@@ -635,36 +792,63 @@ export class RoomManager {
     }
 
     const closed = room.players.length === 0;
-    if (closed) this.closeRoom(room);
+    const event = kickedUserId ? "kicked" : closed ? "closed" : "left";
+    let closedVersion: number | undefined;
+    const reason =
+      closeReason === "idle"
+        ? "idle_timeout"
+        : kickedUserId
+          ? "host_kick"
+          : "member_leave";
+    if (closed) {
+      room.version += 1;
+      this.versionsByRoomId.set(room.roomId, room.version);
+      closedVersion = room.version;
+      this.closeRoom(room);
+    } else this.refreshIdleTimer(room);
     this.notify(room.code, {
       closed,
       closeReason,
       kickedUserId,
       removedSocketIds,
+      roomId: room.roomId,
+      ...(closedVersion === undefined ? {} : { version: closedVersion }),
+      event,
+      userId: member.userId,
+      reason,
     });
     return closed ? null : this.toRoomState(room);
   }
 
   private closeRoom(room: ManagedRoom): void {
     this.clearGameTimer(room);
+    this.clearIdleTimer(room);
     for (const member of room.players) {
       if (member.disconnectTimer) clearTimeout(member.disconnectTimer);
       member.disconnectTimer = null;
+      if (this.roomByUser.get(member.userId) === room.code)
+        this.roomByUser.delete(member.userId);
     }
     room.game = undefined;
     this.rooms.delete(room.code);
     this.closedCodes.set(room.code, this.now());
   }
 
-  private passHost(room: ManagedRoom, leavingUserId: string): void {
+  private passHost(
+    room: ManagedRoom,
+    leavingUserId: string,
+    leaveDisconnectedHost = false,
+  ): void {
     const remaining = room.players.filter(
       (player) => player.userId !== leavingUserId,
     );
     const connected = remaining
       .filter((player) => player.sockets.size > 0)
       .sort((a, b) => a.joinedAt - b.joinedAt);
-    const next =
-      connected[0] ?? [...remaining].sort((a, b) => a.joinedAt - b.joinedAt)[0];
+    const next = leaveDisconnectedHost
+      ? connected[0]
+      : (connected[0] ??
+        [...remaining].sort((a, b) => a.joinedAt - b.joinedAt)[0]);
     if (next) room.hostId = next.userId;
   }
 
@@ -685,8 +869,12 @@ export class RoomManager {
     room.status = next;
   }
 
-  private isCurrentGame(room: ManagedRoom, game: Game): boolean {
-    return this.rooms.get(room.code) === room && room.game === game;
+  private isCurrentGame(
+    room: ManagedRoom,
+    game: Game,
+    roomId: string,
+  ): boolean {
+    return this.rooms.get(room.code)?.roomId === roomId && room.game === game;
   }
 
   private clearGameTimer(room: ManagedRoom): void {
@@ -697,14 +885,18 @@ export class RoomManager {
   private publishGameEnd(
     room: ManagedRoom,
     game: Game,
+    roomId: string,
     results: readonly GameResult[],
     outcome: MatchSaveOutcome,
   ): void {
-    if (!this.isCurrentGame(room, game)) return;
+    if (!this.isCurrentGame(room, game, roomId)) return;
     const savedByPlayer = new Map(
       outcome.players.map((player) => [player.userId, player]),
     );
-    const baseResults = results.map((result) => ({ ...result }));
+    const baseResults = results.map((result) => ({
+      ...result,
+      ...(room.leftUserIds.has(result.userId) ? { left: true } : {}),
+    }));
     const payload: GameEnd = outcome.xpSaved
       ? {
           xpSaved: true,
@@ -725,14 +917,53 @@ export class RoomManager {
     this.clearGameTimer(room);
     room.game = undefined;
     room.lastGameEnd = payload;
+    room.resultByUser = new Map(
+      results.map((result) => [result.userId, payload]),
+    );
     this.transitionStatus(room, "results");
-    this.notify(room.code);
+    this.notify(room.code, {
+      event: "results",
+      userId: null,
+      reason: "match_finished",
+    });
     this.emitGame({
       type: "room",
       code: room.code,
       event: "game:end",
       payload,
     });
+  }
+
+  private markPlayerLeftInResults(room: ManagedRoom, userId: string): void {
+    for (const [resultOwnerId, result] of room.resultByUser) {
+      const updated: GameEnd = result.xpSaved
+        ? {
+            ...result,
+            results: result.results.map((playerResult) =>
+              playerResult.userId === userId
+                ? { ...playerResult, left: true }
+                : playerResult,
+            ),
+          }
+        : {
+            ...result,
+            results: result.results.map((playerResult) =>
+              playerResult.userId === userId
+                ? { ...playerResult, left: true }
+                : playerResult,
+            ),
+          };
+      room.resultByUser.set(resultOwnerId, updated);
+      if (resultOwnerId !== userId) {
+        this.emitGame({
+          type: "player",
+          code: room.code,
+          userId: resultOwnerId,
+          event: "game:end",
+          payload: updated,
+        });
+      }
+    }
   }
 
   private makeMember(
@@ -747,6 +978,7 @@ export class RoomManager {
       username: identity.username,
       level: identity.level,
       domain: identity.domain,
+      forfeited: false,
       sockets,
       joinedAt,
       disconnectTimer: null,
@@ -757,7 +989,7 @@ export class RoomManager {
     const owner = this.userBySocket.get(socketId);
     if (owner && owner !== userId)
       throw new RoomManagerError(
-        "INTERNAL_ERROR",
+        "INVALID",
         "Socket is already assigned to another user.",
       );
     this.userBySocket.set(socketId, userId);
@@ -802,10 +1034,7 @@ export class RoomManager {
     const validQuizTimer =
       options.mode === "cs-quiz" && options.timerSeconds === null;
     if (!validSize || (!validTypeTimer && !validQuizTimer)) {
-      throw new RoomManagerError(
-        "VALIDATION_ERROR",
-        "Room settings are invalid.",
-      );
+      throw new RoomManagerError("INVALID", "Room settings are invalid.");
     }
   }
 
@@ -820,13 +1049,15 @@ export class RoomManager {
       if (!this.rooms.has(code) && !this.closedCodes.has(code)) return code;
     }
     throw new RoomManagerError(
-      "INTERNAL_ERROR",
+      "SERVER_BUSY",
       "Could not create a unique room code. Try again.",
     );
   }
 
   private toRoomState(room: ManagedRoom): RoomState {
     return {
+      roomId: room.roomId,
+      version: room.version,
       code: room.code,
       hostId: room.hostId,
       mode: room.mode,
@@ -840,6 +1071,7 @@ export class RoomManager {
         domain: player.domain,
         isHost: player.userId === room.hostId,
         connected: player.sockets.size > 0,
+        forfeited: player.forfeited,
       })),
       notice: room.notice,
     };
@@ -852,11 +1084,33 @@ export class RoomManager {
       closeReason?: RoomCloseReason;
       kickedUserId?: string;
       removedSocketIds?: string[];
+      roomId?: string;
+      version?: number;
+      event?: string;
+      userId?: string | null;
+      reason?: string;
     } = {},
   ): void {
-    for (const listener of this.listeners) listener(code);
     const room = this.rooms.get(code);
+    if (room) {
+      room.version += 1;
+      this.versionsByRoomId.set(room.roomId, room.version);
+    }
+    const version = options.version ?? room?.version ?? 0;
+    const roomId = options.roomId ?? room?.roomId ?? "";
+    const event = options.event ?? (options.closed ? "closed" : "updated");
+    const userId = options.userId ?? null;
+    const reason = options.reason ?? "room_state_changed";
+    console.info(
+      JSON.stringify({ event, roomId, code, userId, version, reason }),
+    );
+    for (const listener of this.listeners) listener(code);
     const change: RoomChange = {
+      roomId,
+      version,
+      event,
+      userId,
+      reason,
       code,
       state: room ? this.toRoomState(room) : null,
       closed: options.closed ?? false,
@@ -865,6 +1119,73 @@ export class RoomManager {
       ...(options.closeReason ? { closeReason: options.closeReason } : {}),
     };
     for (const listener of this.changeListeners) listener(change);
+  }
+
+  private addToRoom(
+    room: ManagedRoom,
+    identity: RoomIdentity,
+    socketId: string,
+    event: "created" | "joined" | "reconnected",
+  ): void {
+    this.trackSocket(identity.userId, socketId);
+    const member = room.players.find(
+      (player) => player.userId === identity.userId,
+    );
+    if (member) {
+      const wasDisconnected = member.sockets.size === 0;
+      member.sockets.add(socketId);
+      if (member.disconnectTimer) clearTimeout(member.disconnectTimer);
+      member.disconnectTimer = null;
+      member.username = identity.username;
+      member.level = identity.level;
+      member.domain = identity.domain;
+      if (wasDisconnected) {
+        room.lastActivityAt = this.now();
+        this.notify(room.code, {
+          event: "reconnected",
+          userId: identity.userId,
+          reason: "seat_resumed",
+        });
+      }
+      return;
+    }
+    room.players.push(this.makeMember(identity, socketId, this.now()));
+    this.roomByUser.set(identity.userId, room.code);
+    room.lastActivityAt = this.now();
+    room.notice = null;
+    this.refreshIdleTimer(room);
+    this.notify(room.code, { event, userId: identity.userId, reason: event });
+  }
+
+  private refreshIdleTimer(room: ManagedRoom): void {
+    this.clearIdleTimer(room);
+    if (room.status !== "lobby") return;
+    const roomId = room.roomId;
+    const code = room.code;
+    const delay = Math.max(
+      1,
+      LOBBY_IDLE_MINUTES * 60_000 - (this.now() - room.lastActivityAt),
+    );
+    room.idleTimer = setTimeout(() => {
+      const current = this.rooms.get(code);
+      if (!current || current.roomId !== roomId || current.status !== "lobby")
+        return;
+      const remaining =
+        LOBBY_IDLE_MINUTES * 60_000 - (this.now() - current.lastActivityAt);
+      if (remaining > 0) {
+        this.refreshIdleTimer(current);
+        return;
+      }
+      while (current.players.length > 0) {
+        this.removeFromRoom(current, current.players[0], undefined, "idle");
+      }
+    }, delay);
+    room.idleTimer.unref?.();
+  }
+
+  private clearIdleTimer(room: ManagedRoom): void {
+    if (room.idleTimer) clearTimeout(room.idleTimer);
+    room.idleTimer = undefined;
   }
 
   private emitGame(event: RoomGameEvent): void {

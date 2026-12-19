@@ -26,14 +26,14 @@ Browser (React, hosted on Vercel)
 
 ## 3. Match flow
 
-1. Host emits `room:create` with mode, size, and options. Server returns a room code.
-2. Players emit `room:join` with the entered code. Server broadcasts `room:state` after every change, including timer-driven disconnect expiry and idle cleanup. Create and join reject a user who is still seated with `You are already in a room. Leave it first.` A lost connection holds the seat for 30 seconds; another authenticated socket for that user can resume it. Multiple live tabs share one seat.
-3. Host emits `room:start`. The server requires at least 2 seated, connected players, moves the room to `countdown`, and sends `game:countdown` with the server start time. A repeated start is a no-op. Leaving during countdown cancels it if fewer than 2 seats remain.
+1. Host emits `room:create` with mode, size, and options. Every room action receives a structured acknowledgement; successful create returns the exact code and snapshot.
+2. Players emit `room:join` with the entered code. The server broadcasts versioned `room:state` after every change, including timer-driven disconnect expiry and idle cleanup. The room lifecycle contract, codes, limits, transitions, and reconnect behavior are specified in [`ROOMS.md`](ROOMS.md).
+3. Host emits `room:start`. The server requires at least 2 seated, connected players, moves the room to `countdown`, and sends `game:countdown` with the server start time. Repeated starts return `WRONG_STATE`. Leaving during countdown cancels it if fewer than 2 seats remain.
 4. The room manager runs the selected mode through the generic `Game` interface. Type Battle sends a private seeded word stream to each player. CS Quiz broadcasts one question at a time and keeps answers server-side until a round ends.
 5. At the selected duration or after a default win, the server freezes the final player snapshot and calls `award_match_results`. It waits for up to three RPC attempts (about five seconds total) before emitting `game:end`; failed saves still end the match with `xpSaved: false` and no XP totals.
-6. Any remaining player may emit `room:rematch`; the first request returns the room to `lobby`, and each player's request is idempotent.
-7. Explicit leave, kick, disconnect-grace expiry, and idle cleanup share one seat-removal path. It removes the player from the snapshot and user lookup, passes host to the oldest connected remaining player (or oldest remaining player), forfeits a mid-match leaver, and closes an empty room after clearing timers. Explicit leave evicts all sockets for that user's seat. Closed codes remain unavailable for 10 minutes.
-8. The host may emit `room:kick` for another member while the room is in the lobby. The removed user receives `room:kicked`, is banned from that room until it closes, and cannot reclaim the seat. A closed room sends `room:closed` to its current sockets; the final explicit leaver receives `room:left` so the client clears its local room state.
+6. Each remaining player may emit `room:rematch`; results are retained per player until that player rematches or a new match starts.
+7. Explicit leave, kick, disconnect-grace expiry, and idle cleanup share one seat-removal function. It removes the player from the snapshot and user lookup, passes host according to [`ROOMS.md`](ROOMS.md), forfeits a mid-match leaver, and closes an empty room after clearing timers. Explicit leave evicts all sockets for that user's seat. Closed codes remain unavailable for 10 minutes.
+8. The host may emit `room:kick` for another member while the room is in the lobby. The removed user receives `room:kicked`, is banned from that room until it closes, and cannot reclaim the seat. A closed room sends `room:closed` to its current sockets; an explicit leaver receives `room:left` so the client clears its local room state.
 
 ## 4. Game plug-in interface
 
@@ -55,7 +55,7 @@ The room manager receives a registered `Game` factory and does not import or bra
 
 ## 5. Socket events
 
-Defined once in `shared/events.ts` with Zod schemas. The current implementation supports the room events and Type Battle's `game:progress`, `game:countdown`, `game:text`, `game:end`, plus `room:state` and `error`.
+Defined once in `shared/events.ts` with Zod schemas. Room actions use `{ ok: true, ... }` or `{ ok: false, code, message }`; `room:sync` returns a snapshot or `null`. Lifecycle details are specified in [`ROOMS.md`](ROOMS.md).
 
 **Client to server**
 
@@ -67,6 +67,7 @@ Defined once in `shared/events.ts` with Zod schemas. The current implementation 
 | `room:kick`     | Host removes another lobby member (`{ userId }`)                                                     |
 | `room:start`    | Host starts the match                                                                                |
 | `room:rematch`  | Return to lobby after results                                                                        |
+| `room:sync`     | Get the current snapshot after connect or reconnect                                                  |
 | `game:progress` | Type Battle typing update                                                                            |
 | `game:answer`   | CS Quiz or Math Duel answer                                                                          |
 | `game:submit`   | Code Battle submission (Phase 4)                                                                     |
@@ -181,6 +182,7 @@ After a match ends, the server calls the service-role-only `award_match_results(
 
 - Pages: Login, Domain onboarding, Home, Lobby, Game, Results, Leaderboard, Profile. The authenticated Leaderboard page shows the global top 50, highlights the current player, and pins their entry below the list when outside the top 50. Home shows the current player's rank using the same API.
 - One shared socket hook that connects after login and exposes the latest `room:state`.
+- A pure versioned RoomStore holds room state; one RoomGate derives navigation. Create and Join never restore a remembered room code.
 - The Game page renders a mode-specific component: `TypeBattleView`, `CsQuizView` (later `MathDuelView`, `CodeBattleView`).
 - A reusable `LeaderBar` component is shared by Type Battle and Math Duel.
 - Desktop-first layout.

@@ -31,8 +31,9 @@ function seededRandom(seed: number): () => number {
 }
 
 describe("RoomManager lifecycle stress", () => {
-  it("preserves invariants through 300 seeded sequences of 200 random operations", () => {
+  it("[J-05] preserves versions and clears resources after 300 sequences of 200 random operations", () => {
     vi.useFakeTimers();
+    const infoLog = vi.spyOn(console, "info").mockImplementation(() => {});
     const initialSeed = 0x51a7e;
     const random = seededRandom(initialSeed);
     const users = Array.from({ length: 8 }, (_, index) =>
@@ -59,7 +60,19 @@ describe("RoomManager lifecycle stress", () => {
           gameFactory: (_mode, events) => new TypeBattleGame(events, 7),
         });
         const sockets = new Map<string, string[]>();
+        const everySocket = new Map<string, Set<string>>();
         for (const user of users) sockets.set(user.userId, []);
+        for (const user of users) everySocket.set(user.userId, new Set());
+        const versions = new Map<string, number>();
+        manager.subscribeChanges((change) => {
+          const previous = versions.get(change.roomId) ?? 0;
+          if (change.version <= previous) {
+            throw new Error(
+              `Room version did not increase for ${change.roomId}.`,
+            );
+          }
+          versions.set(change.roomId, change.version);
+        });
 
         for (let operation = 0; operation < 200; operation += 1) {
           const user = users[Math.floor(random() * users.length)];
@@ -76,6 +89,7 @@ describe("RoomManager lifecycle stress", () => {
                 const socketId = `socket-${nextSocket++}`;
                 manager.create(options, user, socketId);
                 userSockets.push(socketId);
+                everySocket.get(user.userId)!.add(socketId);
                 break;
               }
               case 1: {
@@ -83,6 +97,7 @@ describe("RoomManager lifecycle stress", () => {
                 const socketId = `socket-${nextSocket++}`;
                 manager.join(code, user, socketId);
                 userSockets.push(socketId);
+                everySocket.get(user.userId)!.add(socketId);
                 break;
               }
               case 2:
@@ -104,6 +119,7 @@ describe("RoomManager lifecycle stress", () => {
                 const socketId = `socket-${nextSocket++}`;
                 manager.connect(user, socketId);
                 userSockets.push(socketId);
+                everySocket.get(user.userId)!.add(socketId);
                 break;
               }
               case 7: {
@@ -130,11 +146,26 @@ describe("RoomManager lifecycle stress", () => {
             );
           }
         }
+        for (const user of users) manager.leave(user.userId);
+        for (const user of users) {
+          for (const socketId of everySocket.get(user.userId)!) {
+            manager.disconnect(user.userId, socketId);
+          }
+        }
+        assertRoomInvariants(manager);
+        expect(manager.getDebugSnapshot()).toEqual({
+          roomCount: 0,
+          roomLookups: 0,
+          socketLookups: 0,
+          timers: 0,
+          banSets: 0,
+        });
         vi.clearAllTimers();
       }
     } finally {
       vi.clearAllTimers();
       vi.useRealTimers();
+      infoLog.mockRestore();
     }
 
     expect(true).toBe(true);

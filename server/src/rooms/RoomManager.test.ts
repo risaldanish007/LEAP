@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("RoomManager", () => {
-  it("removes a leaving host from membership, lookup, and the broadcast snapshot", () => {
+  it("[D-02] removes a leaving host from membership, lookup, and the broadcast snapshot", () => {
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
     manager.join("ABC234", playerTwo, "socket-two");
@@ -68,7 +68,7 @@ describe("RoomManager", () => {
     expect(manager.hasConsistentMembership()).toBe(true);
   });
 
-  it("lets a host leaver create a new room and join a different room", () => {
+  it("[D-05] lets a host leaver create a new room and join a different room", () => {
     const codes = ["ABC234", "XYZ789", "DEF234"];
     const manager = new RoomManager({
       generateCode: () => codes.shift() ?? "BAD234",
@@ -99,7 +99,7 @@ describe("RoomManager", () => {
     ).toEqual([playerTwo.userId, host.userId]);
   });
 
-  it("removes a leaving non-host from the exact member list and lookup", () => {
+  it("[D-01] removes a leaving non-host from the exact member list and lookup", () => {
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
     manager.join("ABC234", playerTwo, "socket-two");
@@ -118,7 +118,7 @@ describe("RoomManager", () => {
     assertRoomInvariants(manager);
   });
 
-  it("removes a host who leaves a two-player room and keeps the remaining seat", () => {
+  it("[D-03] removes a host who leaves a two-player room and keeps the remaining seat", () => {
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
     manager.join("ABC234", playerTwo, "socket-two");
@@ -135,7 +135,7 @@ describe("RoomManager", () => {
     assertRoomInvariants(manager);
   });
 
-  it("removes a host who leaves during countdown while the remaining players continue", () => {
+  it("[D-06] removes a host who leaves during countdown while the remaining players continue", () => {
     vi.useFakeTimers();
     const manager = new RoomManager({
       generateCode: () => "ABC234",
@@ -161,7 +161,7 @@ describe("RoomManager", () => {
     assertRoomInvariants(manager);
   });
 
-  it("removes a host who leaves mid-match and keeps their forfeit in final results", async () => {
+  it("[H-08] removes a host who leaves mid-match and keeps their forfeit in final results", async () => {
     vi.useFakeTimers();
     const manager = new RoomManager({
       generateCode: () => "ABC234",
@@ -201,7 +201,7 @@ describe("RoomManager", () => {
     );
   });
 
-  it("removes a disconnected host after grace expiry and hands host to the next member", () => {
+  it("[E-02] removes a disconnected host after grace expiry and hands host to the next member", () => {
     vi.useFakeTimers();
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");
@@ -217,6 +217,35 @@ describe("RoomManager", () => {
     expect(state?.hostId).toBe(playerTwo.userId);
     expect(manager.getRoomForUser(host.userId)).toBeNull();
     expect(manager.hasConsistentMembership()).toBe(true);
+  });
+
+  it("[E-11] ignores a stale disconnect after a newer socket has reconnected", () => {
+    vi.useFakeTimers();
+    const manager = new RoomManager({ generateCode: () => "ABC234" });
+    manager.create(roomOptions, host, "socket-host-old");
+    manager.join("ABC234", playerTwo, "socket-two");
+    manager.disconnect(host.userId, "socket-host-old");
+    manager.connect(host, "socket-host-new");
+
+    expect(manager.disconnect(host.userId, "socket-host-old")).toBeNull();
+    expect(manager.getRoom("ABC234")?.players[0].connected).toBe(true);
+    expect(manager.getRoom("ABC234")?.hostId).toBe(playerTwo.userId);
+    expect(manager.hasConsistentMembership()).toBe(true);
+  });
+
+  it("[F-10] keeps the disconnected host while all other members reconnect", () => {
+    vi.useFakeTimers();
+    const manager = new RoomManager({ generateCode: () => "ABC234" });
+    manager.create(roomOptions, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+    manager.disconnect(playerTwo.userId, "socket-two");
+    manager.disconnect(host.userId, "socket-host");
+    expect(manager.getRoom("ABC234")?.hostId).toBe(host.userId);
+
+    vi.advanceTimersByTime(RECONNECT_GRACE_SECONDS * 1000);
+    expect(manager.getRoom("ABC234")).toBeNull();
+    expect(manager.getRoomForUser(host.userId)).toBeNull();
+    expect(manager.getRoomForUser(playerTwo.userId)).toBeNull();
   });
 
   it("creates rooms, joins players, and reopens a slot when a player leaves", () => {
@@ -286,6 +315,33 @@ describe("RoomManager", () => {
     expect(manager.create(roomOptions, host, "socket-host-new").code).toBe(
       "ABC234",
     );
+  });
+
+  it("[B-05] rejects room creation when the concurrent room limit is reached", () => {
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      maxRooms: 1,
+    });
+    manager.create(roomOptions, host, "socket-host");
+    expect(() => manager.create(roomOptions, playerTwo, "socket-two")).toThrow(
+      "The room server is full.",
+    );
+    expect(manager.getRoomCodes()).toEqual(["ABC234"]);
+  });
+
+  it("[B-06] and [C-10] rate limits create and join attempts per user", () => {
+    let now = 0;
+    const manager = new RoomManager({ now: () => now });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      expect(manager.takeUserAction(host.userId, "create")).toBe(true);
+    }
+    expect(manager.takeUserAction(host.userId, "create")).toBe(false);
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      expect(manager.takeUserAction(playerTwo.userId, "join")).toBe(true);
+    }
+    expect(manager.takeUserAction(playerTwo.userId, "join")).toBe(false);
+    now = 60_000;
+    expect(manager.takeUserAction(host.userId, "create")).toBe(true);
   });
 
   it("rejects a player when a room is full", () => {
@@ -366,6 +422,25 @@ describe("RoomManager", () => {
         expect.objectContaining({ userId: playerThree.userId, placement: 1 }),
       ]),
     });
+  });
+
+  it("[I-02] marks a player who leaves from results as left in retained results", async () => {
+    vi.useFakeTimers();
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: (_mode, events) => new TypeBattleGame(events, 1),
+    });
+    manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+    manager.start(host.userId);
+    await vi.advanceTimersByTimeAsync(63_500);
+    expect(manager.getRoom("ABC234")?.status).toBe("results");
+
+    manager.leave(playerTwo.userId, "socket-two");
+
+    expect(manager.getGameEndForUser(host.userId)?.results).toContainEqual(
+      expect.objectContaining({ userId: playerTwo.userId, left: true }),
+    );
   });
 
   it("passes host to the next player when the host leaves a three-player room", () => {
@@ -482,7 +557,7 @@ describe("RoomManager", () => {
     manager.create(roomOptions, host, "socket-host");
 
     expect(() => manager.start(host.userId)).toThrow(
-      "At least 2 players are required to start.",
+      "Need at least 2 players to start.",
     );
   });
 
@@ -621,11 +696,11 @@ describe("RoomManager", () => {
 
     manager.disconnect(host.userId, "socket-host-one");
     expect(manager.getRoom("ABC234")?.players[0].connected).toBe(true);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(1); // The room owns its lobby idle timer.
 
     manager.disconnect(host.userId, "socket-host-two");
     expect(manager.getRoom("ABC234")?.players[0].connected).toBe(false);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBe(2); // Grace plus the room's idle timer.
     assertRoomInvariants(manager);
   });
 
@@ -660,7 +735,7 @@ describe("RoomManager", () => {
     manager.subscribeChanges(({ closed }) => changes.push(closed));
     vi.advanceTimersByTime(LOBBY_IDLE_MINUTES * 60 * 1000);
 
-    expect(manager.cleanupIdleRooms()).toEqual(["ABC234"]);
+    expect(manager.cleanupIdleRooms()).toEqual([]); // The room timer already closed it.
     expect(manager.getRoom("ABC234")).toBeNull();
     expect(changes).toEqual([true]);
     expect(manager.hasConsistentMembership()).toBe(true);

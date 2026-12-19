@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type ReactNode,
@@ -25,12 +26,24 @@ import {
   type SocketError,
 } from "@leap/shared";
 import { useAuth } from "../auth/AuthContext.js";
+import {
+  initialRoomStore,
+  reduceRoomStore,
+  type RoomStoreState,
+} from "./RoomStore.js";
 
 type LeapSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+interface RoomDebugEvent {
+  at: string;
+  event: string;
+  detail: string;
+}
 
 interface SocketContextValue {
   socket: LeapSocket | null;
   room: RoomState | null;
+  roomStore: RoomStoreState;
+  roomEvents: RoomDebugEvent[];
   countdown: GameCountdown | null;
   gameText: GameText | null;
   gameProgress: GameProgress | null;
@@ -47,6 +60,10 @@ interface SocketContextValue {
   clearGameEnd: () => void;
   roomNotice: string | null;
   clearRoomNotice: () => void;
+  navigationIntent: string | null;
+  requestRoomNavigation: (code: string) => void;
+  clearNavigationIntent: () => void;
+  acceptRoomSnapshot: (snapshot: RoomState) => void;
 }
 
 const SocketContext = createContext<SocketContextValue | null>(null);
@@ -57,9 +74,19 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const accessToken = session?.access_token;
   const userId = session?.user.id;
   const hasProfile = Boolean(profile);
+  const accessTokenRef = useRef(accessToken);
+  accessTokenRef.current = accessToken;
+  const refreshProfileRef = useRef(refreshProfile);
+  refreshProfileRef.current = refreshProfile;
+  const socketRef = useRef<LeapSocket | null>(null);
   const [socket, setSocket] = useState<LeapSocket | null>(null);
-  const [room, setRoom] = useState<RoomState | null>(null);
-  const [roomNotice, setRoomNotice] = useState<string | null>(null);
+  const [roomStore, dispatchRoom] = useReducer(
+    reduceRoomStore,
+    initialRoomStore,
+  );
+  const roomStoreRef = useRef(roomStore);
+  roomStoreRef.current = roomStore;
+  const [roomEvents, setRoomEvents] = useState<RoomDebugEvent[]>([]);
   const [countdown, setCountdown] = useState<GameCountdown | null>(null);
   const [gameText, setGameText] = useState<GameText | null>(null);
   const [gameProgress, setGameProgress] = useState<GameProgress | null>(null);
@@ -72,12 +99,20 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [socketError, setSocketError] = useState<SocketError | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
-  const roomCodeRef = useRef<string | undefined>(undefined);
-  roomCodeRef.current = room?.code;
-  const clearRoomState = useCallback(() => {
-    setRoom(null);
-    setRoomNotice(null);
-    setSocketError(null);
+  const [navigationIntent, setNavigationIntent] = useState<string | null>(null);
+  const room = roomStore.kind === "inRoom" ? roomStore.snapshot : null;
+  const roomNotice = roomStore.kind === "ended" ? roomStore.message : null;
+
+  const recordRoomEvent = useCallback((event: string, detail: unknown) => {
+    const item = {
+      at: new Date().toISOString(),
+      event,
+      detail: JSON.stringify(detail),
+    };
+    setRoomEvents((current) => [...current, item].slice(-30));
+  }, []);
+
+  const clearGameState = useCallback(() => {
     setCountdown(null);
     setGameText(null);
     setGameProgress(null);
@@ -89,17 +124,18 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!accessToken || !hasProfile) {
+    if (!socket) return;
+    socket.auth = { token: accessToken ?? "" };
+  }, [socket, accessToken]);
+
+  useEffect(() => {
+    if (!accessToken || !hasProfile || !userId) {
+      const previousSocket = socketRef.current;
+      socketRef.current = null;
+      previousSocket?.disconnect();
       setSocket(null);
-      setRoom(null);
-      setCountdown(null);
-      setGameText(null);
-      setGameProgress(null);
-      setGameEnd(null);
-      setGameQuestion(null);
-      setGameAnswerResult(null);
-      setGameRound(null);
-      setGameScores(null);
+      dispatchRoom({ type: "clear" });
+      clearGameState();
       setSocketError(null);
       setConnectionError(null);
       setConnected(false);
@@ -108,31 +144,57 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
     const nextSocket = io(serverUrl, {
       autoConnect: false,
-      auth: { token: accessToken },
+      auth: { token: accessTokenRef.current ?? "" },
     }) as LeapSocket;
-
+    socketRef.current = nextSocket;
     setSocket(nextSocket);
     setSocketError(null);
     setConnectionError(null);
+
     nextSocket.on("connect", () => {
       setConnected(true);
       setConnectionError(null);
-      nextSocket.auth = { token: accessToken };
+      nextSocket.auth = { token: accessTokenRef.current ?? "" };
+      const previouslyInRoom = roomStoreRef.current.kind === "inRoom";
+      recordRoomEvent("room:sync:request", { previouslyInRoom });
+      nextSocket.emit(SOCKET_EVENTS.roomSync, (result) => {
+        recordRoomEvent("room:sync:ack", result);
+        if (!result.ok) {
+          setSocketError({ code: result.code, message: result.message });
+          return;
+        }
+        dispatchRoom({
+          type: "sync",
+          snapshot: result.snapshot,
+          previouslyInRoom,
+        });
+        if (!result.snapshot && previouslyInRoom) clearGameState();
+      });
     });
     nextSocket.on("disconnect", () => setConnected(false));
     nextSocket.on("connect_error", (error) => {
       setConnected(false);
       setConnectionError(error.message);
     });
-    nextSocket.on(SOCKET_EVENTS.roomState, (nextRoom) => {
-      if (!nextRoom.players.some((player) => player.userId === userId)) {
-        if (roomCodeRef.current === nextRoom.code) clearRoomState();
+    nextSocket.on(SOCKET_EVENTS.roomState, (snapshot) => {
+      recordRoomEvent("room:state", snapshot);
+      if (!snapshot.players.some((player) => player.userId === userId)) {
+        if (
+          roomStoreRef.current.kind === "inRoom" &&
+          roomStoreRef.current.snapshot.roomId === snapshot.roomId
+        ) {
+          dispatchRoom({
+            type: "left",
+            roomId: snapshot.roomId,
+            message: "You are no longer in this room.",
+          });
+          clearGameState();
+        }
         return;
       }
-      setRoom(nextRoom);
-      setRoomNotice(null);
+      dispatchRoom({ type: "snapshot", snapshot });
       setSocketError(null);
-      if (nextRoom.status === "lobby") {
+      if (snapshot.status === "lobby") {
         setCountdown(null);
         setGameText(null);
         setGameProgress(null);
@@ -141,8 +203,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         setGameRound(null);
         setGameScores(null);
       } else if (
-        nextRoom.status === "countdown" ||
-        nextRoom.status === "playing"
+        snapshot.status === "countdown" ||
+        snapshot.status === "playing"
       ) {
         setGameEnd(null);
       }
@@ -171,7 +233,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     nextSocket.on(SOCKET_EVENTS.gameEnd, (result) => {
       setGameEnd(result);
       if (result.xpSaved) {
-        void refreshProfile().catch((error: unknown) => {
+        void refreshProfileRef.current().catch((error: unknown) => {
           console.error(
             "Could not refresh the player profile after the match.",
             error,
@@ -181,72 +243,75 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     });
     nextSocket.on(SOCKET_EVENTS.error, (error) => {
       setSocketError(error);
-      if (error.code === "ROOM_ENDED" || error.code === "ROOM_NOT_FOUND") {
-        setRoom(null);
-        setRoomNotice("Room ended.");
-        setGameEnd(null);
-        setCountdown(null);
-        setGameText(null);
-        setGameProgress(null);
-        setGameQuestion(null);
-        setGameAnswerResult(null);
-        setGameRound(null);
-        setGameScores(null);
+      if (error.code === "ROOM_NOT_FOUND") {
+        dispatchRoom({
+          type: "sync",
+          snapshot: null,
+          previouslyInRoom: roomStoreRef.current.kind === "inRoom",
+        });
+        clearGameState();
       }
     });
     nextSocket.on(SOCKET_EVENTS.roomClosed, (event) => {
-      setRoom(null);
+      recordRoomEvent("room:closed", event);
       const message =
         event.reason === "idle"
           ? "Room closed after 15 minutes of inactivity."
           : "Room ended.";
-      setRoomNotice(message);
-      setSocketError({ code: "ROOM_ENDED", message });
-      setGameEnd(null);
-      setCountdown(null);
-      setGameText(null);
-      setGameProgress(null);
-      setGameQuestion(null);
-      setGameAnswerResult(null);
-      setGameRound(null);
-      setGameScores(null);
+      dispatchRoom({ type: "closed", roomId: event.roomId, message });
+      setSocketError({ code: "ROOM_NOT_FOUND", message });
+      clearGameState();
     });
     nextSocket.on(SOCKET_EVENTS.roomKicked, (event) => {
-      setRoom(null);
-      setRoomNotice(event.message);
-      setSocketError({ code: "ROOM_BANNED", message: event.message });
-      setGameEnd(null);
-      setCountdown(null);
-      setGameText(null);
-      setGameProgress(null);
-      setGameQuestion(null);
-      setGameAnswerResult(null);
-      setGameRound(null);
-      setGameScores(null);
+      recordRoomEvent("room:kicked", event);
+      dispatchRoom({
+        type: "kicked",
+        roomId: event.roomId,
+        message: event.message,
+      });
+      setSocketError({ code: "BANNED", message: event.message });
+      clearGameState();
     });
     nextSocket.on(SOCKET_EVENTS.roomLeft, (event) => {
-      if (roomCodeRef.current === event.code) {
-        clearRoomState();
-        setRoomNotice("You left the room.");
-      }
+      recordRoomEvent("room:left", event);
+      dispatchRoom({ type: "left", roomId: event.roomId });
+      clearGameState();
     });
 
     nextSocket.connect();
-
     return () => {
       nextSocket.disconnect();
+      if (socketRef.current === nextSocket) socketRef.current = null;
     };
-  }, [accessToken, hasProfile, refreshProfile, userId, clearRoomState]);
+  }, [hasProfile, userId, clearGameState, recordRoomEvent]);
 
   const clearSocketError = useCallback(() => setSocketError(null), []);
-  const clearRoom = clearRoomState;
-  const clearRoomNotice = useCallback(() => setRoomNotice(null), []);
+  const clearRoom = useCallback(() => {
+    dispatchRoom({ type: "clear" });
+    clearGameState();
+  }, [clearGameState]);
+  const clearRoomNotice = useCallback(
+    () => dispatchRoom({ type: "clear" }),
+    [],
+  );
   const clearGameEnd = useCallback(() => setGameEnd(null), []);
-
+  const requestRoomNavigation = useCallback(
+    (code: string) => setNavigationIntent(code),
+    [],
+  );
+  const clearNavigationIntent = useCallback(
+    () => setNavigationIntent(null),
+    [],
+  );
+  const acceptRoomSnapshot = useCallback((snapshot: RoomState) => {
+    dispatchRoom({ type: "snapshot", snapshot });
+  }, []);
   const value = useMemo(
     () => ({
       socket,
       room,
+      roomStore,
+      roomEvents,
       countdown,
       gameText,
       gameProgress,
@@ -263,10 +328,16 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       clearGameEnd,
       roomNotice,
       clearRoomNotice,
+      navigationIntent,
+      requestRoomNavigation,
+      clearNavigationIntent,
+      acceptRoomSnapshot,
     }),
     [
       socket,
       room,
+      roomStore,
+      roomEvents,
       countdown,
       gameText,
       gameProgress,
@@ -283,11 +354,39 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       clearGameEnd,
       roomNotice,
       clearRoomNotice,
+      navigationIntent,
+      requestRoomNavigation,
+      clearNavigationIntent,
+      acceptRoomSnapshot,
     ],
   );
 
+  const debugEnabled =
+    new URLSearchParams(window.location.search).get("debug") === "1";
   return (
-    <SocketContext.Provider value={value}>{children}</SocketContext.Provider>
+    <SocketContext.Provider value={value}>
+      {children}
+      {debugEnabled && (
+        <aside className="fixed bottom-3 right-3 z-[100] max-h-[70vh] w-[min(32rem,90vw)] overflow-auto rounded-lg border border-cyan-500 bg-slate-950/95 p-3 font-mono text-xs text-cyan-100 shadow-xl">
+          <strong>Room debug</strong>
+          <p>Socket: {socket?.id ?? "not connected"}</p>
+          <p>
+            Connection:{" "}
+            {connected ? "connected" : (connectionError ?? "connecting")}
+          </p>
+          <pre className="mt-2 whitespace-pre-wrap">
+            {JSON.stringify(roomStore, null, 2)}
+          </pre>
+          <ol className="mt-2 space-y-1">
+            {roomEvents.map((event, index) => (
+              <li key={`${event.at}-${index}`}>
+                {event.at} {event.event}: {event.detail}
+              </li>
+            ))}
+          </ol>
+        </aside>
+      )}
+    </SocketContext.Provider>
   );
 }
 

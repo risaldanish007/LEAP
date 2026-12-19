@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Crown, Copy } from "lucide-react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { roomJoinSchema, SOCKET_EVENTS } from "@leap/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import { useSocket } from "../socket/SocketProvider.js";
 
 export function LobbyPage() {
   const { code: rawCode = "" } = useParams();
-  const navigate = useNavigate();
   const { session } = useAuth();
   const {
     socket,
@@ -16,40 +15,55 @@ export function LobbyPage() {
     connectionError,
     connected,
     clearSocketError,
-    clearRoom,
+    acceptRoomSnapshot,
   } = useSocket();
   const requestedCode = useRef<string | null>(null);
   const [copiedMessage, setCopiedMessage] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [leaving, setLeaving] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [kickingUserId, setKickingUserId] = useState<string | null>(null);
   const parsedCode = roomJoinSchema.safeParse({ code: rawCode });
   const roomCode = parsedCode.success ? parsedCode.data.code : "";
   const activeRoom = room?.code === roomCode ? room : null;
-  const isEnded =
-    !roomCode ||
-    socketError?.code === "ROOM_NOT_FOUND" ||
-    socketError?.code === "ROOM_ENDED";
+  const isEnded = !roomCode || socketError?.code === "ROOM_NOT_FOUND";
 
   useEffect(() => {
     requestedCode.current = null;
+    setActionError("");
     clearSocketError();
   }, [roomCode, clearSocketError]);
 
   useEffect(() => {
-    if (activeRoom && activeRoom.status !== "lobby") {
-      navigate(`/room/${activeRoom.code}/game`, { replace: true });
+    if (connected) return;
+    if (leaving || starting || kickingUserId) {
+      setActionError("Connection lost. Please try that room action again.");
+      setLeaving(false);
+      setStarting(false);
+      setKickingUserId(null);
     }
-  }, [activeRoom, navigate]);
-
-  useEffect(() => {
-    if (!connected) requestedCode.current = null;
-  }, [connected]);
+  }, [connected, leaving, starting, kickingUserId]);
 
   useEffect(() => {
     if (!roomCode || !connected || !socket || activeRoom) return;
     if (requestedCode.current === roomCode || socketError) return;
 
     requestedCode.current = roomCode;
-    socket.emit(SOCKET_EVENTS.roomJoin, { code: roomCode });
-  }, [roomCode, connected, socket, activeRoom, socketError]);
+    socket.emit(SOCKET_EVENTS.roomJoin, { code: roomCode }, (result) => {
+      if (!result.ok) {
+        setActionError(result.message);
+        return;
+      }
+      acceptRoomSnapshot(result.snapshot);
+    });
+  }, [
+    roomCode,
+    connected,
+    socket,
+    activeRoom,
+    socketError,
+    acceptRoomSnapshot,
+  ]);
 
   async function copyValue(value: string, label: string) {
     try {
@@ -61,17 +75,28 @@ export function LobbyPage() {
   }
 
   function leaveRoom() {
-    if (socket && activeRoom) {
-      socket.emit(SOCKET_EVENTS.roomLeave, {});
-    }
-    clearRoom();
-    navigate("/", { replace: true });
+    if (!socket || !activeRoom || leaving) return;
+    setActionError("");
+    setLeaving(true);
+    socket.emit(SOCKET_EVENTS.roomLeave, {}, (result) => {
+      setLeaving(false);
+      if (!result.ok) setActionError(result.message);
+    });
   }
 
   function startRoom() {
-    if (!socket || !activeRoom) return;
+    if (!socket || !activeRoom || starting || startReason) return;
     clearSocketError();
-    socket.emit(SOCKET_EVENTS.roomStart, {});
+    setActionError("");
+    setStarting(true);
+    socket.emit(SOCKET_EVENTS.roomStart, {}, (result) => {
+      setStarting(false);
+      if (!result.ok) {
+        setActionError(result.message);
+        return;
+      }
+      acceptRoomSnapshot(result.snapshot);
+    });
   }
 
   if (isEnded) {
@@ -84,6 +109,9 @@ export function LobbyPage() {
   }
 
   if (!activeRoom) {
+    if (actionError) {
+      return <RoomMessage title="Could not join room" message={actionError} />;
+    }
     if (socketError && socketError.code !== "ROOM_NOT_FOUND") {
       return (
         <RoomMessage
@@ -104,7 +132,7 @@ export function LobbyPage() {
   const inviteLink = `${window.location.origin}/room/${activeRoom.code}`;
   const startReason =
     activeRoom.players.length < 2
-      ? "At least 2 players are required to start."
+      ? "Need at least 2 players to start."
       : activeRoom.players.some((player) => !player.connected)
         ? "Wait for reconnecting players before starting."
         : null;
@@ -188,20 +216,33 @@ export function LobbyPage() {
               {isHost && activeRoom.status === "lobby" && !player.isHost && (
                 <button
                   className="rounded-lg border border-rose-800 px-3 py-2 text-sm font-semibold text-rose-200 hover:bg-rose-950/60"
+                  disabled={kickingUserId !== null}
                   onClick={() => {
                     if (
                       window.confirm(
                         `Remove ${player.username} from this room?`,
                       )
                     ) {
-                      socket?.emit(SOCKET_EVENTS.roomKick, {
-                        userId: player.userId,
-                      });
+                      if (!socket || kickingUserId) return;
+                      setActionError("");
+                      setKickingUserId(player.userId);
+                      socket.emit(
+                        SOCKET_EVENTS.roomKick,
+                        { userId: player.userId },
+                        (result) => {
+                          setKickingUserId(null);
+                          if (!result.ok) {
+                            setActionError(result.message);
+                            return;
+                          }
+                          acceptRoomSnapshot(result.snapshot);
+                        },
+                      );
                     }
                   }}
                   type="button"
                 >
-                  Kick
+                  {kickingUserId === player.userId ? "Removing..." : "Kick"}
                 </button>
               )}
             </li>
@@ -223,12 +264,12 @@ export function LobbyPage() {
         />
       </section>
 
-      {socketError && (
+      {(actionError || socketError) && (
         <p
           aria-live="polite"
           className="mt-5 rounded-xl border border-amber-700/60 bg-amber-950/40 px-4 py-3 text-sm text-amber-100"
         >
-          {socketError.message}
+          {actionError || socketError?.message}
         </p>
       )}
 
@@ -236,11 +277,11 @@ export function LobbyPage() {
         {isHost && (
           <button
             className="rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={Boolean(startReason)}
+            disabled={Boolean(startReason) || starting}
             onClick={startRoom}
             type="button"
           >
-            Start
+            {starting ? "Starting..." : "Start"}
           </button>
         )}
         {isHost && startReason && (
@@ -251,9 +292,10 @@ export function LobbyPage() {
         <button
           className="rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 font-semibold text-slate-200 transition hover:border-slate-500"
           onClick={leaveRoom}
+          disabled={leaving}
           type="button"
         >
-          Leave room
+          {leaving ? "Leaving..." : "Leave room"}
         </button>
       </div>
     </main>

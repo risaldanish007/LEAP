@@ -14,6 +14,7 @@ import {
   type ClientToServerEvents,
   type ServerToClientEvents,
   type SocketErrorCode,
+  type RoomActionAck,
 } from "@leap/shared";
 import {
   RoomManager,
@@ -64,6 +65,8 @@ type SafeSchema<T> = {
     | { success: false; error: { issues: Array<{ message: string }> } };
 };
 
+type AckFailure = { ok: false; code: SocketErrorCode; message: string };
+
 export interface CreateSocketServerOptions {
   httpServer: NodeHttpServer;
   clientOrigin: string;
@@ -71,6 +74,7 @@ export interface CreateSocketServerOptions {
   verifyToken: (token: string) => Promise<{ userId: string } | null>;
   loadProfile: (userId: string) => Promise<SocketProfile | null>;
   idleCleanupIntervalMs?: number | null;
+  profileCheckIntervalMs?: number | null;
 }
 
 export interface SocketServerHandle {
@@ -133,14 +137,13 @@ export function createSocketServer(
     }
   });
 
-  const cleanupInterval =
-    options.idleCleanupIntervalMs === null
+  const profileCheckInterval =
+    options.profileCheckIntervalMs === null
       ? null
-      : setInterval(
-          () => roomManager.cleanupIdleRooms(),
-          options.idleCleanupIntervalMs ?? 60_000,
-        );
-  cleanupInterval?.unref?.();
+      : setInterval(() => {
+          void removeMissingProfiles(io, roomManager, options.loadProfile);
+        }, options.profileCheckIntervalMs ?? 60_000);
+  profileCheckInterval?.unref?.();
 
   io.on("connection", (socket) => {
     const identity = getIdentity(socket);
@@ -166,13 +169,25 @@ export function createSocketServer(
         rateLimit,
         roomCreateSchema,
         payload,
+        20,
+        acknowledge,
       );
       if (!parsed) return;
-      runRoomActionAsync(socket, async () => {
+      if (!roomManager.takeUserAction(identity.userId, "create")) {
+        acknowledge?.({
+          ok: false,
+          code: "RATE_LIMITED",
+          message: "You can create up to 5 rooms per minute.",
+        });
+        return;
+      }
+      runAckAction(acknowledge, async () => {
         const state = roomManager.create(parsed, identity, socket.id);
         await joinAllUserSockets(io, roomManager, identity.userId, state.code);
         const currentState = roomManager.getRoomForUser(identity.userId);
-        if (!currentState || currentState.code !== state.code) return;
+        if (!currentState || currentState.code !== state.code) {
+          throw new RoomManagerError("ROOM_NOT_FOUND", "Room ended.");
+        }
         for (const userSocket of getSocketsForUser(
           io,
           roomManager,
@@ -181,18 +196,35 @@ export function createSocketServer(
           userSocket.data.roomCode = state.code;
           userSocket.emit(SOCKET_EVENTS.roomState, currentState);
         }
-        acknowledge?.({ code: state.code });
+        return { code: state.code, snapshot: currentState };
       });
     });
 
-    socket.on(SOCKET_EVENTS.roomJoin, (payload) => {
-      const parsed = parseIncoming(socket, rateLimit, roomJoinSchema, payload);
+    socket.on(SOCKET_EVENTS.roomJoin, (payload, acknowledge) => {
+      const parsed = parseIncoming(
+        socket,
+        rateLimit,
+        roomJoinSchema,
+        payload,
+        20,
+        acknowledge,
+      );
       if (!parsed) return;
-      runRoomActionAsync(socket, async () => {
+      if (!roomManager.takeUserAction(identity.userId, "join")) {
+        acknowledge?.({
+          ok: false,
+          code: "RATE_LIMITED",
+          message: "You can try up to 10 room codes per minute.",
+        });
+        return;
+      }
+      runAckAction(acknowledge, async () => {
         const state = roomManager.join(parsed.code, identity, socket.id);
         await joinAllUserSockets(io, roomManager, identity.userId, state.code);
         const currentState = roomManager.getRoomForUser(identity.userId);
-        if (!currentState || currentState.code !== state.code) return;
+        if (!currentState || currentState.code !== state.code) {
+          throw new RoomManagerError("ROOM_NOT_FOUND", "Room ended.");
+        }
         for (const userSocket of getSocketsForUser(
           io,
           roomManager,
@@ -201,35 +233,60 @@ export function createSocketServer(
           userSocket.data.roomCode = state.code;
           userSocket.emit(SOCKET_EVENTS.roomState, currentState);
         }
+        return { snapshot: currentState };
       });
     });
 
-    socket.on(SOCKET_EVENTS.roomLeave, (payload) => {
-      const parsed = parseIncoming(socket, rateLimit, roomLeaveSchema, payload);
-      if (!parsed) return;
-      runRoomActionAsync(socket, async () => {
-        const code = socket.data.roomCode;
-        if (!code) {
-          roomManager.leave(identity.userId, socket.id);
-          return;
-        }
-        roomManager.leave(identity.userId, socket.id);
-        await leaveUserSockets(io, roomManager, identity.userId, code);
-      });
-    });
-
-    socket.on(SOCKET_EVENTS.roomKick, (payload) => {
-      const parsed = parseIncoming(socket, rateLimit, roomKickSchema, payload);
-      if (!parsed) return;
-      runRoomAction(socket, () =>
-        roomManager.kick(identity.userId, parsed.userId),
+    socket.on(SOCKET_EVENTS.roomLeave, (payload, acknowledge) => {
+      const parsed = parseIncoming(
+        socket,
+        rateLimit,
+        roomLeaveSchema,
+        payload,
+        20,
+        acknowledge,
       );
+      if (!parsed) return;
+      runAckAction(acknowledge, async () => {
+        const code = socket.data.roomCode;
+        const snapshot = roomManager.leave(identity.userId, socket.id);
+        if (code)
+          await leaveUserSockets(io, roomManager, identity.userId, code);
+        return { snapshot };
+      });
     });
 
-    socket.on(SOCKET_EVENTS.roomStart, (payload) => {
-      const parsed = parseIncoming(socket, rateLimit, roomStartSchema, payload);
+    socket.on(SOCKET_EVENTS.roomKick, (payload, acknowledge) => {
+      const parsed = parseIncoming(
+        socket,
+        rateLimit,
+        roomKickSchema,
+        payload,
+        20,
+        acknowledge,
+      );
       if (!parsed) return;
-      runRoomAction(socket, () => roomManager.start(identity.userId));
+      runAckAction(acknowledge, async () => {
+        const snapshot = roomManager.kick(identity.userId, parsed.userId);
+        const targetCode = snapshot.code;
+        await leaveUserSockets(io, roomManager, parsed.userId, targetCode);
+        return { snapshot };
+      });
+    });
+
+    socket.on(SOCKET_EVENTS.roomStart, (payload, acknowledge) => {
+      const parsed = parseIncoming(
+        socket,
+        rateLimit,
+        roomStartSchema,
+        payload,
+        20,
+        acknowledge,
+      );
+      if (!parsed) return;
+      runAckAction(acknowledge, () => ({
+        snapshot: roomManager.start(identity.userId),
+      }));
     });
 
     socket.on(SOCKET_EVENTS.gameProgress, (payload) => {
@@ -259,15 +316,34 @@ export function createSocketServer(
         );
     });
 
-    socket.on(SOCKET_EVENTS.roomRematch, (payload) => {
+    socket.on(SOCKET_EVENTS.roomRematch, (payload, acknowledge) => {
       const parsed = parseIncoming(
         socket,
         rateLimit,
         roomRematchSchema,
         payload,
+        20,
+        acknowledge,
       );
       if (parsed)
-        runRoomAction(socket, () => roomManager.rematch(identity.userId));
+        runAckAction(acknowledge, () => ({
+          snapshot: roomManager.rematch(identity.userId),
+        }));
+    });
+
+    socket.on(SOCKET_EVENTS.roomSync, (acknowledge) => {
+      try {
+        acknowledge?.({
+          ok: true,
+          snapshot: roomManager.getRoomForUser(identity.userId),
+        });
+      } catch {
+        acknowledge?.({
+          ok: false,
+          code: "SERVER_BUSY",
+          message: "Could not sync room state.",
+        });
+      }
     });
 
     socket.on("disconnect", () => {
@@ -279,7 +355,7 @@ export function createSocketServer(
   return {
     io,
     close: async () => {
-      if (cleanupInterval) clearInterval(cleanupInterval);
+      if (profileCheckInterval) clearInterval(profileCheckInterval);
       stopListening();
       stopGameListening();
       await new Promise<void>((resolve) => io.close(() => resolve()));
@@ -308,7 +384,8 @@ export async function createProductionRoomSocketServer(
         .select("username, level, domain")
         .eq("id", userId)
         .maybeSingle();
-      if (error || !data) return null;
+      if (error) throw error;
+      if (!data) return null;
       return {
         username: data.username,
         level: data.level,
@@ -324,7 +401,11 @@ function publishRoomChange(io: LeapServer, change: RoomChange): void {
     .filter((socket): socket is LeapSocket => Boolean(socket));
 
   if (change.closed) {
-    const closedPayload = { reason: change.closeReason ?? "empty" } as const;
+    const closedPayload = {
+      roomId: change.roomId,
+      code: change.code,
+      reason: change.closeReason ?? "empty",
+    } as const;
     const broadcast =
       change.closeReason === "idle"
         ? io.to(change.code)
@@ -338,7 +419,10 @@ function publishRoomChange(io: LeapServer, change: RoomChange): void {
     for (const socket of removedSockets) {
       socket.data.roomCode = undefined;
       if (change.closeReason !== "idle") {
-        socket.emit(SOCKET_EVENTS.roomLeft, { code: change.code });
+        socket.emit(SOCKET_EVENTS.roomLeft, {
+          roomId: change.roomId,
+          code: change.code,
+        });
       }
       void socket.leave(change.code);
     }
@@ -349,10 +433,15 @@ function publishRoomChange(io: LeapServer, change: RoomChange): void {
     socket.data.roomCode = undefined;
     if (change.kickedUserId) {
       socket.emit(SOCKET_EVENTS.roomKicked, {
+        roomId: change.roomId,
+        code: change.code,
         message: "You were removed from the room by the host",
       });
     } else if (change.closeReason !== "idle") {
-      socket.emit(SOCKET_EVENTS.roomLeft, { code: change.code });
+      socket.emit(SOCKET_EVENTS.roomLeft, {
+        roomId: change.roomId,
+        code: change.code,
+      });
     }
     if (change.closeReason !== "idle") void socket.leave(change.code);
   }
@@ -455,6 +544,7 @@ function parseIncoming<T>(
   schema: SafeSchema<T>,
   payload: unknown,
   maxEvents = 20,
+  acknowledge?: (result: AckFailure) => void,
 ): T | undefined {
   const now = Date.now();
   if (now - state.windowStartedAt >= 1000) {
@@ -462,37 +552,85 @@ function parseIncoming<T>(
     state.eventCount = 0;
   }
   if (state.eventCount >= maxEvents) {
-    socket.emit(SOCKET_EVENTS.error, {
-      code: "RATE_LIMITED",
+    const failure = {
+      ok: false as const,
+      code: "RATE_LIMITED" as const,
       message: "Too many room actions. Please wait a moment.",
-    });
+    };
+    if (acknowledge) acknowledge(failure);
+    else socket.emit(SOCKET_EVENTS.error, failure);
     return undefined;
   }
   state.eventCount += 1;
   const result = schema.safeParse(payload);
   if (!result.success) {
-    socket.emit(SOCKET_EVENTS.error, {
-      code: "VALIDATION_ERROR",
+    const failure = {
+      ok: false as const,
+      code: "INVALID" as const,
       message: result.error?.issues[0]?.message ?? "Invalid room action.",
-    });
+    };
+    if (acknowledge) acknowledge(failure);
+    else socket.emit(SOCKET_EVENTS.error, failure);
     return undefined;
   }
   return result.data;
+}
+
+function runAckAction<T extends Record<string, unknown>>(
+  acknowledge: ((result: RoomActionAck<T>) => void) | undefined,
+  action: () => T | Promise<T>,
+): void {
+  try {
+    void Promise.resolve(action())
+      .then((result) => acknowledge?.({ ok: true, ...result }))
+      .catch((error: unknown) => acknowledge?.(toAckFailure(error)));
+  } catch (error) {
+    acknowledge?.(toAckFailure(error));
+  }
+}
+
+function toAckFailure(error: unknown): AckFailure {
+  if (error instanceof RoomManagerError) {
+    return { ok: false, code: error.code, message: error.message };
+  }
+  return {
+    ok: false,
+    code: "SERVER_BUSY",
+    message: "The room action could not be completed.",
+  };
+}
+
+async function removeMissingProfiles(
+  io: LeapServer,
+  roomManager: RoomManager,
+  loadProfile: (userId: string) => Promise<SocketProfile | null>,
+): Promise<void> {
+  const userIds = new Set(
+    [...io.sockets.sockets.values()].map((socket) => socket.data.userId),
+  );
+  for (const userId of userIds) {
+    let profile: SocketProfile | null;
+    try {
+      profile = await loadProfile(userId);
+    } catch {
+      continue;
+    }
+    if (profile) continue;
+    roomManager.leave(userId);
+    for (const socket of io.sockets.sockets.values()) {
+      if (socket.data.userId === userId) socket.disconnect(true);
+    }
+  }
 }
 
 function runRoomAction(socket: LeapSocket, action: () => void): void {
   try {
     action();
   } catch (error) {
+    if (error instanceof RoomManagerError && error.code === "NOT_IN_ROOM")
+      return;
     emitActionError(socket, error);
   }
-}
-
-function runRoomActionAsync(
-  socket: LeapSocket,
-  action: () => Promise<void>,
-): void {
-  void action().catch((error: unknown) => emitActionError(socket, error));
 }
 
 function emitActionError(socket: LeapSocket, error: unknown): void {
@@ -503,7 +641,7 @@ function emitActionError(socket: LeapSocket, error: unknown): void {
     });
   } else {
     socket.emit(SOCKET_EVENTS.error, {
-      code: "INTERNAL_ERROR" satisfies SocketErrorCode,
+      code: "SERVER_BUSY" satisfies SocketErrorCode,
       message: "The room action could not be completed.",
     });
   }

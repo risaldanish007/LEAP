@@ -1,6 +1,10 @@
 export const ROOM_SIZES = [2, 4, 6] as const;
 export const ROOM_CODE_LENGTH = 6;
 export const ROOM_CODE_COOLDOWN_MINUTES = 10;
+export const MAX_CONCURRENT_ROOMS = 200;
+export const ROOM_CREATE_LIMIT = 5;
+export const ROOM_JOIN_LIMIT = 10;
+export const ROOM_ACTION_WINDOW_MS = 60_000;
 export const ROOM_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const ROOM_CODE_PATTERN = new RegExp(
   `^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`,

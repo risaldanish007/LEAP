@@ -19,6 +19,7 @@ import { ProfilePage } from "./pages/ProfilePage.js";
 import { LobbyPage } from "./pages/LobbyPage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
 import { GamePage } from "./pages/GamePage.js";
+import { RoomGate } from "./components/RoomGate.js";
 import { SocketProvider } from "./socket/SocketProvider.js";
 import "./style.css";
 
@@ -74,15 +75,17 @@ function App() {
             <Route path="/login" element={<GuestOnly />} />
             <Route path="/onboarding" element={<RequireOnboarding />} />
             <Route element={<RequireProfile />}>
-              <Route element={<AppLayout />}>
-                <Route index element={<HomePage />} />
-                <Route path="profile" element={<ProfilePage />} />
-                <Route path="leaderboard" element={<LeaderboardPage />} />
-                <Route path="settings" element={<SettingsPage />} />
-                <Route path="rooms/create" element={<CreateRoomPage />} />
-                <Route path="rooms/join" element={<JoinRoomPage />} />
-                <Route path="room/:code" element={<LobbyPage />} />
-                <Route path="room/:code/game" element={<GamePage />} />
+              <Route element={<RoomGate />}>
+                <Route element={<AppLayout />}>
+                  <Route index element={<HomePage />} />
+                  <Route path="profile" element={<ProfilePage />} />
+                  <Route path="leaderboard" element={<LeaderboardPage />} />
+                  <Route path="settings" element={<SettingsPage />} />
+                  <Route path="rooms/create" element={<CreateRoomPage />} />
+                  <Route path="rooms/join" element={<JoinRoomPage />} />
+                  <Route path="room/:code" element={<LobbyPage />} />
+                  <Route path="room/:code/game" element={<GamePage />} />
+                </Route>
               </Route>
             </Route>
             <Route path="*" element={<Navigate replace to="/" />} />
