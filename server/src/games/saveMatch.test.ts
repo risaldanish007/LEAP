@@ -153,4 +153,41 @@ describe("MatchSaveService", () => {
     expect(database.calls).toBe(0);
     expect(result).toEqual({ xpSaved: false, players: [] });
   });
+
+  it("[B-09] keeps XP saved when badge award fails", async () => {
+    const database = new FakeMatchDatabase();
+    const originalError = console.error;
+    console.error = () => undefined;
+    try {
+      let attempts = 0;
+      const result = await new MatchSaveService(database, async () => {
+        attempts += 1;
+        throw new Error("badge unavailable");
+      }).save(input);
+      expect(result.xpSaved).toBe(true);
+      expect(
+        result.players.every((player) => player.newBadges.length === 0),
+      ).toBe(true);
+      expect(attempts).toBe(2);
+    } finally {
+      console.error = originalError;
+    }
+  });
+
+  it("[B-10] does not attempt badges when match save fails", async () => {
+    const database = new FakeMatchDatabase({ alwaysFail: true });
+    const originalError = console.error;
+    console.error = () => undefined;
+    try {
+      let attempts = 0;
+      const result = await new MatchSaveService(database, async () => {
+        attempts += 1;
+        return ["badge_speed_20"];
+      }).save(input);
+      expect(result.xpSaved).toBe(false);
+      expect(attempts).toBe(0);
+    } finally {
+      console.error = originalError;
+    }
+  });
 });

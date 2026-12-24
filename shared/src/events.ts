@@ -129,6 +129,7 @@ export const gameEndSchema = z.discriminatedUnion("xpSaved", [
           totalXp: z.number().int().min(0),
           levelBefore: z.number().int().min(1),
           levelAfter: z.number().int().min(1),
+          newBadges: z.array(z.string().min(1)),
         }),
       ),
     })
@@ -136,7 +137,9 @@ export const gameEndSchema = z.discriminatedUnion("xpSaved", [
   z
     .object({
       xpSaved: z.literal(false),
-      results: z.array(gameEndResultSchema),
+      results: z.array(
+        gameEndResultSchema.extend({ newBadges: z.array(z.string().min(1)) }),
+      ),
     })
     .strict(),
 ]);

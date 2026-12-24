@@ -24,6 +24,7 @@ export interface SavedPlayerXp {
   totalXp: number;
   levelBefore: number;
   levelAfter: number;
+  newBadges: string[];
 }
 
 export interface MatchSaveOutcome {
@@ -66,7 +67,10 @@ const RETRY_DELAY_MS = 100;
 export class MatchSaveService {
   private readonly rpcClient: MatchRpcClient;
 
-  constructor(rpcClient: MatchRpcClient) {
+  constructor(
+    rpcClient: MatchRpcClient,
+    private readonly awardBadges?: (userId: string) => Promise<string[]>,
+  ) {
     this.rpcClient = rpcClient;
   }
 
@@ -101,9 +105,20 @@ export class MatchSaveService {
         ) {
           throw new Error("Match save returned an incomplete player list.");
         }
+        const savedPlayers = await Promise.all(
+          parsed.data.players.map(async (player) => {
+            let newBadges: string[] = [];
+            try {
+              newBadges = (await this.awardBadges?.(player.user_id)) ?? [];
+            } catch (error) {
+              console.error("Could not award match badges.", error);
+            }
+            return { player, newBadges };
+          }),
+        );
         return {
           xpSaved: true,
-          players: parsed.data.players.map((player) => ({
+          players: savedPlayers.map(({ player, newBadges }) => ({
             userId: player.user_id,
             xpAwarded: player.xp_awarded,
             totalXp: player.total_xp,
@@ -111,6 +126,7 @@ export class MatchSaveService {
               Math.max(0, player.total_xp - player.xp_awarded),
             ),
             levelAfter: player.level,
+            newBadges,
           })),
         };
       } catch (error) {

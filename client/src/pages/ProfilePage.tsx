@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   DOMAIN_CHANGE_COOLDOWN_DAYS,
   DOMAINS,
@@ -10,6 +10,15 @@ import { useAuth } from "../auth/AuthContext.js";
 import { DomainPicker } from "../components/DomainPicker.js";
 import { apiRequest } from "../lib/api.js";
 import { XpProgress } from "../components/XpProgress.js";
+import { BADGES, AWARDABLE_BADGE_MODES } from "@leap/shared";
+
+type BadgeResponse = {
+  earned: { badgeId: string; earnedAt: string }[];
+  stats: {
+    bestWpm: number;
+    winsByMode: { "type-battle": number; "cs-quiz": number };
+  };
+};
 
 function dateLabel(date: string): string {
   return new Date(date).toLocaleDateString(undefined, {
@@ -26,6 +35,14 @@ export function ProfilePage() {
   );
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [badgeData, setBadgeData] = useState<BadgeResponse | null>(null);
+  useEffect(() => {
+    void apiRequest<BadgeResponse>("/badges/me", session?.access_token ?? "")
+      .then(setBadgeData)
+      .catch((error: unknown) =>
+        console.error("Could not load badges.", error),
+      );
+  }, [session?.access_token]);
   if (!profile || !session) return null;
   const activeProfile = profile;
   const activeSession = session;
@@ -86,6 +103,76 @@ export function ProfilePage() {
         <Info label="XP" value={activeProfile.xp.toLocaleString()} />
       </div>
       <XpProgress xp={activeProfile.xp} level={activeProfile.level} />
+      <section className="mt-10 border-t border-slate-800 pt-8">
+        <h2 className="text-xl font-bold text-white">Badges</h2>
+        <p className="mt-1 text-sm text-slate-400">
+          {badgeData?.earned.length ?? 0} / 36 earned
+        </p>
+        {["type-battle", "cs-quiz", "math-duel", "code-battle"].map((mode) => {
+          const group = BADGES.filter((badge) => badge.mode === mode);
+          return (
+            <div className="mt-5" key={mode}>
+              <h3 className="mb-3 font-semibold text-cyan-200">
+                {mode === "type-battle"
+                  ? "Type Battle"
+                  : mode === "cs-quiz"
+                    ? "CS Quiz"
+                    : mode === "math-duel"
+                      ? "Math Duel"
+                      : "Code Battle"}
+              </h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {group.map((badge) => {
+                  const earned = badgeData?.earned.find(
+                    (item) => item.badgeId === badge.id,
+                  );
+                  const count =
+                    badge.requirementType === "best_wpm"
+                      ? (badgeData?.stats.bestWpm ?? 0)
+                      : badge.mode === "type-battle" || badge.mode === "cs-quiz"
+                        ? (badgeData?.stats.winsByMode[badge.mode] ?? 0)
+                        : 0;
+                  const soon = !AWARDABLE_BADGE_MODES.includes(
+                    badge.mode as "type-battle" | "cs-quiz",
+                  );
+                  return (
+                    <article
+                      className={`flex items-center gap-3 rounded-xl border border-slate-700 bg-slate-900/70 p-3 ${earned ? "" : "opacity-60 grayscale"}`}
+                      key={badge.id}
+                    >
+                      <img
+                        src={`/LEAP_ASSETS/badges/${badge.id}.png`}
+                        alt={`${badge.name} badge`}
+                        width="72"
+                        height="72"
+                        loading="lazy"
+                        className="h-[72px] w-[72px] shrink-0 object-contain"
+                      />
+                      <div>
+                        <p className="font-semibold text-white">{badge.name}</p>
+                        {soon ? (
+                          <p className="text-sm text-cyan-200">Coming soon</p>
+                        ) : earned ? (
+                          <p className="text-sm text-emerald-200">
+                            Earned {dateLabel(earned.earnedAt)}
+                          </p>
+                        ) : (
+                          <p className="text-sm text-slate-300">
+                            {badge.requirementText} -{" "}
+                            {badge.requirementType === "best_wpm"
+                              ? `best ${count} / ${badge.threshold} WPM`
+                              : `${count} / ${badge.threshold} wins`}
+                          </p>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </section>
       <div className="mt-10 border-t border-slate-800 pt-8">
         <h2 className="text-xl font-bold text-white">Change your domain</h2>
         <p className="mt-2 text-sm text-slate-400">

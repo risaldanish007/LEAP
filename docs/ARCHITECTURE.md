@@ -169,6 +169,8 @@ Index `(user_id, created_at)` supports the per-player daily bonus cap.
 
 ### Later tables
 
+`user_badges` stores a user's earned badge IDs and timestamps. RLS permits authenticated users to select only their own rows and has no client write policy. `leap_user_badge_stats(user_id)` derives win counts by mode and best WPM from saved match rows; only `service_role` can execute it. After a successful `award_match_results` call, the server evaluates stats and inserts eligible badges with conflict-safe writes. `GET /api/badges/me` returns only the authenticated user's earned badges and stats. Successful `game:end` player results include `newBadges`, containing only newly inserted IDs; failed XP saves include empty arrays.
+
 - `friendships` (Phase 3): `user_id`, `friend_id`, `status` (pending / accepted), `created_at`
 - `badges` and `user_badges` (Phase 3)
 

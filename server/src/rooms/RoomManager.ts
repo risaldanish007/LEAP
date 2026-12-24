@@ -917,10 +917,14 @@ export class RoomManager {
               totalXp: saved.totalXp,
               levelBefore: saved.levelBefore,
               levelAfter: saved.levelAfter,
+              newBadges: saved.newBadges,
             };
           }),
         }
-      : { xpSaved: false, results: baseResults };
+      : {
+          xpSaved: false,
+          results: baseResults.map((result) => ({ ...result, newBadges: [] })),
+        };
     this.clearGameTimer(room);
     room.game = undefined;
     room.lastGameEnd = payload;

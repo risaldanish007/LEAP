@@ -7,6 +7,7 @@ export * from "./domains.js";
 export * from "./events.js";
 export * from "./leaderboard.js";
 export * from "./progression.js";
+export * from "./badges.js";
 
 export function createGreeting(name: string): string {
   return `Hello from LEAP ${name}`;

@@ -7,6 +7,7 @@ import {
   SOCKET_EVENTS,
   type GameEnd,
 } from "@leap/shared";
+import { BADGES } from "@leap/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import { useSocket } from "../socket/SocketProvider.js";
 import { LeaderBar } from "../components/LeaderBar.js";
@@ -691,6 +692,34 @@ function Results({
               </span>
               {saved && (
                 <div className="w-full text-sm text-emerald-200">
+                  {result.userId === userId && saved.newBadges.length > 0 && (
+                    <section className="my-3 grid gap-3 sm:grid-cols-2">
+                      <h2 className="col-span-full text-lg font-bold text-amber-200">
+                        New badge unlocked!
+                      </h2>
+                      {saved.newBadges.map((id) => {
+                        const badge = BADGES.find((item) => item.id === id);
+                        return badge ? (
+                          <article
+                            className="flex items-center gap-3 rounded-xl border border-amber-400/40 bg-amber-950/30 p-3"
+                            key={id}
+                          >
+                            <img
+                              src={`/LEAP_ASSETS/badges/${id}.png`}
+                              alt={`${badge.name} badge`}
+                              width="72"
+                              height="72"
+                              loading="lazy"
+                              className="h-[72px] w-[72px] object-contain"
+                            />
+                            <span className="font-semibold text-white">
+                              {badge.name}
+                            </span>
+                          </article>
+                        ) : null;
+                      })}
+                    </section>
+                  )}
                   +{saved.xpAwarded} XP
                   {result.userId === userId && (
                     <div className="mt-1 text-slate-300">
