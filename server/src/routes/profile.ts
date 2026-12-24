@@ -1,12 +1,14 @@
 import { Router } from "express";
 import {
   DOMAIN_CHANGE_COOLDOWN_DAYS,
-  profileCreateSchema,
   profileDomainSchema,
+  type Profile,
 } from "@leap/shared";
 import { requireAuth } from "../lib/auth.js";
 import { checkDomainChange } from "../lib/domainChange.js";
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
+import { createRateLimiter } from "../lib/rateLimit.js";
+import { createProfileForUser } from "./createProfile.js";
 import {
   handleLeaderboardRequest,
   leaderboardRateLimit,
@@ -19,6 +21,8 @@ profileRouter.use(requireAuth);
 profileRouter.get("/leaderboard", leaderboardRateLimit, (request, response) => {
   void handleLeaderboardRequest(request, response);
 });
+
+const profileCreateRateLimit = createRateLimiter(10, 60_000);
 
 profileRouter.get("/me", async (_request, response) => {
   const userId = response.locals.userId as string;
@@ -38,58 +42,52 @@ profileRouter.get("/me", async (_request, response) => {
   response.json(data);
 });
 
-profileRouter.post("/profile", async (request, response) => {
-  const parsed = profileCreateSchema.safeParse(request.body);
-  if (!parsed.success) {
-    response
-      .status(400)
-      .json({ error: parsed.error.issues[0]?.message ?? "Invalid profile." });
-    return;
-  }
-
-  const userId = response.locals.userId as string;
-  const { data: currentProfile, error: lookupError } = await supabaseAdmin
-    .from("profiles")
-    .select("id")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (lookupError) {
-    response.status(500).json({ error: "Could not check your profile." });
-    return;
-  }
-  if (currentProfile) {
-    response
-      .status(409)
-      .json({ error: "Your profile has already been created." });
-    return;
-  }
-
-  const { data, error } = await supabaseAdmin
-    .from("profiles")
-    .insert({
-      id: userId,
-      username: parsed.data.username,
-      domain: parsed.data.domain,
-    })
-    .select(
-      "id, username, domain, domain_changed_at, xp, level, best_wpm, role, created_at",
-    )
-    .single();
-
-  if (error?.code === "23505") {
-    response
-      .status(409)
-      .json({ error: "That username is already taken. Choose another one." });
-    return;
-  }
-  if (error || !data) {
-    response.status(500).json({ error: "Could not create your profile." });
-    return;
-  }
-
-  response.status(201).json(data);
-});
+profileRouter.post(
+  "/profile",
+  profileCreateRateLimit,
+  async (request, response) => {
+    const userId = response.locals.userId as string;
+    const result = await createProfileForUser(userId, request.body, {
+      async getAuthUser(id) {
+        const { data, error } = await supabaseAdmin.auth.admin.getUserById(id);
+        return {
+          email: data.user?.email ?? null,
+          confirmed: Boolean(data.user?.email_confirmed_at),
+          error: Boolean(error),
+        };
+      },
+      async getProfile(id) {
+        const { data, error } = await supabaseAdmin
+          .from("profiles")
+          .select(
+            "id, username, domain, domain_changed_at, xp, level, best_wpm, role, created_at",
+          )
+          .eq("id", id)
+          .maybeSingle();
+        return { profile: data, error: Boolean(error) };
+      },
+      async createProfile(input) {
+        const { data, error } = await supabaseAdmin
+          .rpc("create_profile", {
+            p_user_id: input.userId,
+            p_username: input.username,
+            p_domain: input.domain,
+            p_email_normalized: input.emailNormalized,
+          })
+          .maybeSingle();
+        return {
+          profile: data as Profile | null,
+          errorMessage: error?.message ?? null,
+          errorCode: error?.code,
+          errorConstraint: error?.message.match(
+            /unique constraint "([^"]+)"/,
+          )?.[1],
+        };
+      },
+    });
+    response.status(result.status).json(result.body);
+  },
+);
 
 profileRouter.patch("/profile/domain", async (request, response) => {
   const parsed = profileDomainSchema.safeParse(request.body);

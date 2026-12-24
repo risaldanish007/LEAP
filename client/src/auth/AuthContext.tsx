@@ -16,9 +16,11 @@ interface AuthContextValue {
   session: Session | null;
   profile: Profile | null;
   loading: boolean;
+  emailVerified: boolean;
   error: string | null;
   setProfile: (profile: Profile) => void;
   refreshProfile: () => Promise<void>;
+  refreshSession: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -27,6 +29,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const syncSession = useCallback(async (nextSession: Session | null) => {
@@ -34,11 +37,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
     if (!nextSession) {
       setProfile(null);
+      setEmailVerified(false);
+      if (typeof window !== "undefined")
+        window.sessionStorage.removeItem("leap.registration.email");
       setLoading(false);
       return;
     }
 
     setLoading(true);
+    setEmailVerified(Boolean(nextSession.user.email_confirmed_at));
     try {
       setProfile(await getMyProfile(nextSession.access_token));
     } catch (cause) {
@@ -49,6 +56,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     }
   }, []);
+
+  const refreshSession = useCallback(async () => {
+    const { data } = await supabase.auth.getSession();
+    await syncSession(data.session);
+  }, [syncSession]);
 
   useEffect(() => {
     let active = true;
@@ -71,8 +83,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [session]);
 
   const value = useMemo(
-    () => ({ session, profile, loading, error, setProfile, refreshProfile }),
-    [session, profile, loading, error, refreshProfile],
+    () => ({
+      session,
+      profile,
+      loading,
+      error,
+      emailVerified,
+      setProfile,
+      refreshProfile,
+      refreshSession,
+    }),
+    [
+      session,
+      profile,
+      loading,
+      error,
+      emailVerified,
+      refreshProfile,
+      refreshSession,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

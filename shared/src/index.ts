@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { domainIdSchema, type DomainId } from "./domains.js";
+import { reservedUsernameSchema } from "./auth.js";
 
 export * from "./constants.js";
 export * from "./domains.js";
@@ -25,7 +26,10 @@ export const usernameSchema = z
         username.toLowerCase().includes(term),
       ),
     "Username contains inappropriate language.",
-  );
+  )
+  .pipe(reservedUsernameSchema);
+
+export * from "./auth.js";
 
 export const profileCreateSchema = z.object({
   username: usernameSchema,

@@ -15,12 +15,15 @@ import { JoinRoomPage } from "./pages/JoinRoomPage.js";
 import { LeaderboardPage } from "./pages/LeaderboardPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { OnboardingPage } from "./pages/OnboardingPage.js";
+import { RegisterPage } from "./pages/RegisterPage.js";
+import { VerifyPage } from "./pages/VerifyPage.js";
 import { ProfilePage } from "./pages/ProfilePage.js";
 import { LobbyPage } from "./pages/LobbyPage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
 import { GamePage } from "./pages/GamePage.js";
 import { RoomGate } from "./components/RoomGate.js";
 import { SocketProvider } from "./socket/SocketProvider.js";
+import { getAuthDestination } from "./auth/authMessages.js";
 import "./style.css";
 
 function LoadingScreen() {
@@ -32,9 +35,15 @@ function LoadingScreen() {
 }
 
 function RequireProfile() {
-  const { session, profile, loading, error } = useAuth();
+  const { session, profile, loading, error, emailVerified } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!session) return <Navigate replace to="/login" />;
+  const destination = getAuthDestination(
+    Boolean(session),
+    emailVerified,
+    Boolean(profile),
+  );
+  if (destination === "/login" || destination === "/verify")
+    return <Navigate replace to={destination} />;
   if (error)
     return (
       <main className="grid min-h-screen place-items-center bg-slate-950 px-6 text-amber-200">
@@ -46,9 +55,15 @@ function RequireProfile() {
 }
 
 function RequireOnboarding() {
-  const { session, profile, loading, error } = useAuth();
+  const { session, profile, loading, error, emailVerified } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!session) return <Navigate replace to="/login" />;
+  const destination = getAuthDestination(
+    Boolean(session),
+    emailVerified,
+    Boolean(profile),
+  );
+  if (destination === "/login" || destination === "/verify")
+    return <Navigate replace to={destination} />;
   if (error)
     return (
       <main className="grid min-h-screen place-items-center bg-slate-950 px-6 text-amber-200">
@@ -60,10 +75,39 @@ function RequireOnboarding() {
 }
 
 function GuestOnly() {
-  const { session, profile, loading } = useAuth();
+  const { session, profile, loading, emailVerified } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (session) return <Navigate replace to={profile ? "/" : "/onboarding"} />;
+  if (session)
+    return (
+      <Navigate
+        replace
+        to={getAuthDestination(true, emailVerified, Boolean(profile))}
+      />
+    );
   return <LoginPage />;
+}
+
+function GuestRegisterOnly() {
+  const { session, profile, loading, emailVerified } = useAuth();
+  if (loading) return <LoadingScreen />;
+  if (session)
+    return (
+      <Navigate
+        replace
+        to={getAuthDestination(true, emailVerified, Boolean(profile))}
+      />
+    );
+  return <RegisterPage />;
+}
+
+function VerifyGuard() {
+  const { session, profile, loading, emailVerified } = useAuth();
+  if (loading) return <LoadingScreen />;
+  if (session && emailVerified)
+    return (
+      <Navigate replace to={getAuthDestination(true, true, Boolean(profile))} />
+    );
+  return <VerifyPage />;
 }
 
 function App() {
@@ -73,6 +117,8 @@ function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<GuestOnly />} />
+            <Route path="/register" element={<GuestRegisterOnly />} />
+            <Route path="/verify" element={<VerifyGuard />} />
             <Route path="/onboarding" element={<RequireOnboarding />} />
             <Route element={<RequireProfile />}>
               <Route element={<RoomGate />}>

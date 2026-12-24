@@ -99,14 +99,29 @@ Rules for events:
 
 ## 6. Authentication
 
-1. The client signs in with Supabase Auth and obtains an access token.
-2. The client connects with `io(SERVER_URL, { auth: { token } })`.
-3. A Socket.IO middleware on the server verifies the token with Supabase, loads the player's profile, and attaches `userId` and profile details to the socket.
-4. Every socket verifies the token independently. Additional tabs for the same user share their seat. If all tabs disconnect, a new authenticated socket can rebind that seat during the 30-second grace window.
+1. Registration calls Supabase `signUp` with email and password. The account stays unverified and no LEAP profile is created yet.
+2. Supabase emails a numeric code. The client calls Supabase `verifyOtp({ email, token, type: "signup" })`; Supabase validates the code and creates the session.
+3. Resend calls Supabase `resend({ type: "signup", email })`. A pending registration session stores only the email in `sessionStorage`.
+4. Verified users without a profile are sent to username/domain onboarding. `POST /api/profile` verifies the bearer token, fetches the auth user through the service-role client, requires `email_confirmed_at`, and calls `create_profile`.
+5. Login failures use a generic credential message. A correct login for an unverified account sends a fresh signup OTP through Supabase and routes back to verification.
+6. After login, the client connects with `io(SERVER_URL, { auth: { token } })`. Socket middleware verifies the token with Supabase, loads the player's profile, and attaches identity/profile details to the socket.
+7. Every socket verifies the token independently. Additional tabs for the same user share their seat. If all tabs disconnect, a new authenticated socket can rebind that seat during the 30-second grace window.
 
 ## 7. Database (Supabase Postgres)
 
 ### Phase 1 tables
+
+**account_emails** (private; migration `004_auth_accounts.sql`)
+
+| Column             | Notes                                                          |
+| ------------------ | -------------------------------------------------------------- |
+| `user_id`          | Primary key and cascading reference to `profiles.id`           |
+| `email_normalized` | Unique normalized email; Gmail and Googlemail aliases collapse |
+| `created_at`       | Creation timestamp                                             |
+
+RLS is enabled with no client policies and all privileges are revoked from `public`, `anon`, and `authenticated`. Only the service role's `create_profile` RPC can write this account mapping. The migration reports legacy duplicate normalized emails for manual review.
+
+`leap_normalize_email(text)` is the SQL counterpart of the shared TypeScript normalization rule. `create_profile(user_id, username, domain, email_normalized)` is a fixed-search-path security-definer function. It verifies the auth email, validates username/domain, and inserts profile plus private email in one transaction; it returns an existing profile unchanged and raises stable username/email conflict codes. Execute is revoked from client roles and granted to `service_role` only.
 
 **profiles**
 

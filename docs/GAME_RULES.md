@@ -151,3 +151,5 @@ The global board sorts by XP descending, then profile creation time ascending, t
 ## 11. Usernames
 
 Unique, 3 to 16 characters, letters, numbers, and underscore only, screened for obvious profanity. Usernames appear on public leaderboards.
+
+Username uniqueness is case-insensitive. Reserved names include `admin`, `administrator`, `support`, `leap`, `moderator`, `system`, `root`, `null`, `undefined`, `owner`, `staff`, `help`, `security`, `api`, and `official`. The profile endpoint and `create_profile` enforce the same reserved-name and obvious-profanity checks.
