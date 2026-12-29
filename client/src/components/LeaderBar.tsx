@@ -29,12 +29,16 @@ export function LeaderBar({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
             <span
-              className={`truncate ${isMe ? "font-semibold text-white" : "text-slate-200"}`}
+              className={`arena-leader-name truncate ${isLeader ? "is-leading" : isMe ? "is-self" : ""}`}
             >
               {username}
               {isMe ? " (you)" : ""}
             </span>
-            {isLeader && <span className="arena-player-tag">Leading</span>}
+            {isLeader && (
+              <span className="arena-player-tag arena-player-tag--leading">
+                Leading
+              </span>
+            )}
             {!connected && (
               <span className="arena-player-tag">Reconnecting</span>
             )}

@@ -229,6 +229,86 @@ afterEach(() => {
 });
 
 describe("rendered room navigation", () => {
+  it("updates Type Battle lead styling and leaves ties unclaimed", async () => {
+    const socket = openAt("/room/ABC234/game", {
+      ...roomWithGuest(1),
+      status: "playing",
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Type the stream" }),
+    ).toBeTruthy();
+
+    act(() => {
+      socket.emitFromServer(SOCKET_EVENTS.gameProgress, {
+        players: [
+          { userId, correctChars: 5, wpm: 10 },
+          {
+            userId: "20000000-0000-4000-8000-000000000002",
+            correctChars: 3,
+            wpm: 6,
+          },
+        ],
+        leaderId: userId,
+      });
+    });
+
+    expect(
+      document.querySelectorAll(".arena-leader-name.is-leading"),
+    ).toHaveLength(1);
+    expect(
+      Array.from(document.querySelectorAll(".arena-progress-fill")).map(
+        (bar) => (bar as HTMLElement).style.width,
+      ),
+    ).toEqual(["100%", "60%"]);
+
+    act(() => {
+      socket.emitFromServer(SOCKET_EVENTS.gameProgress, {
+        players: [
+          { userId, correctChars: 6, wpm: 12 },
+          {
+            userId: "20000000-0000-4000-8000-000000000002",
+            correctChars: 8,
+            wpm: 16,
+          },
+        ],
+        leaderId: "20000000-0000-4000-8000-000000000002",
+      });
+    });
+
+    expect(
+      document.querySelectorAll(".arena-leader-name.is-leading"),
+    ).toHaveLength(1);
+    expect(
+      document.querySelectorAll(".arena-leader-name.is-leading")[0]
+        ?.textContent,
+    ).toContain("GuestPlayer");
+    expect(
+      Array.from(document.querySelectorAll(".arena-progress-fill")).map(
+        (bar) => (bar as HTMLElement).style.width,
+      ),
+    ).toEqual(["75%", "100%"]);
+
+    act(() => {
+      socket.emitFromServer(SOCKET_EVENTS.gameProgress, {
+        players: [
+          { userId, correctChars: 8, wpm: 16 },
+          {
+            userId: "20000000-0000-4000-8000-000000000002",
+            correctChars: 8,
+            wpm: 16,
+          },
+        ],
+        leaderId: userId,
+      });
+    });
+
+    expect(
+      document.querySelectorAll(".arena-leader-name.is-leading"),
+    ).toHaveLength(0);
+    expect(screen.queryByText("Leading")).toBeNull();
+  });
+
   it("opens Type Battle setup from the full Arena card", async () => {
     openAt("/", null);
 

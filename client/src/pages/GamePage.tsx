@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   QUIZ_ROUND_SECONDS,
@@ -43,11 +43,16 @@ function CsQuizView() {
   const [now, setNow] = useState(Date.now());
   const [answer, setAnswer] = useState("");
   const [clockOffset, setClockOffset] = useState(0);
+  const [screenEffect, setScreenEffect] = useState<"wrong" | "correct" | null>(
+    null,
+  );
   const [actionError, setActionError] = useState("");
   const [joiningError, setJoiningError] = useState("");
   const [leaving, setLeaving] = useState(false);
   const [rematching, setRematching] = useState(false);
   const attemptedJoinCode = useRef<string | null>(null);
+  const lastWrongLockedUntil = useRef<number | null>(null);
+  const lastWonRoundNextAt = useRef<number | null>(null);
   const roomCode = roomJoinSchema.safeParse({ code: rawCode }).success
     ? roomJoinSchema.parse({ code: rawCode }).code
     : "";
@@ -120,6 +125,29 @@ function CsQuizView() {
     if (gameQuestion) setClockOffset(gameQuestion.serverNow - Date.now());
     else if (countdown) setClockOffset(countdown.serverNow - Date.now());
   }, [gameQuestion, countdown]);
+  useEffect(() => {
+    if (!gameAnswerResult) return;
+    if (lastWrongLockedUntil.current === gameAnswerResult.lockedUntil) return;
+    const serverTime = Date.now() + clockOffset;
+    if (gameAnswerResult.lockedUntil <= serverTime) return;
+    lastWrongLockedUntil.current = gameAnswerResult.lockedUntil;
+    setScreenEffect("wrong");
+    const timeout = window.setTimeout(() => {
+      setScreenEffect((current) => (current === "wrong" ? null : current));
+    }, 520);
+    return () => window.clearTimeout(timeout);
+  }, [gameAnswerResult, clockOffset]);
+  useEffect(() => {
+    if (!gameRound || !session?.user.id) return;
+    if (gameRound.winnerId !== session.user.id) return;
+    if (lastWonRoundNextAt.current === gameRound.nextAt) return;
+    lastWonRoundNextAt.current = gameRound.nextAt;
+    setScreenEffect("correct");
+    const timeout = window.setTimeout(() => {
+      setScreenEffect((current) => (current === "correct" ? null : current));
+    }, 520);
+    return () => window.clearTimeout(timeout);
+  }, [gameRound, session?.user.id]);
   const serverNow = now + clockOffset;
   const startsIn = countdown ? Math.max(0, countdown.startsAt - serverNow) : 0;
   const remainingMs = gameQuestion
@@ -133,6 +161,15 @@ function CsQuizView() {
     (score) =>
       activeRoom?.players.some((player) => player.userId === score.userId),
   );
+  const topScore = scores.reduce(
+    (best, player) => Math.max(best, player.points),
+    0,
+  );
+  const playersAtLead = scores.filter((player) => player.points === topScore);
+  const leadingPlayerId =
+    topScore > 0 && playersAtLead.length === 1
+      ? playersAtLead[0]?.userId
+      : null;
 
   if (!roomCode || socketError?.code === "ROOM_NOT_FOUND")
     return (
@@ -219,7 +256,21 @@ function CsQuizView() {
   }
 
   return (
-    <main className="arena-page arena-match-page mx-auto min-h-screen max-w-5xl px-5 pb-14 pt-20 sm:px-10 sm:pt-28">
+    <main
+      className={`arena-page arena-match-page mx-auto min-h-screen max-w-5xl px-5 pb-14 pt-20 sm:px-10 sm:pt-28 ${
+        screenEffect === "wrong" ? "arena-quiz-shake" : ""
+      }`}
+    >
+      {screenEffect && (
+        <div
+          aria-hidden="true"
+          className={`arena-screen-fx ${
+            screenEffect === "wrong"
+              ? "arena-screen-fx--wrong"
+              : "arena-screen-fx--correct"
+          }`}
+        />
+      )}
       <header className="arena-match-header flex items-center justify-between gap-4">
         <div>
           <p className="arena-eyebrow text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">
@@ -234,7 +285,7 @@ function CsQuizView() {
           </h1>
           <p className="mt-2 text-xs uppercase tracking-[0.14em] text-slate-500">
             {gameQuestion
-              ? `Question ${gameQuestion.questionNumber}`
+              ? `First to ${QUIZ_TARGET_SCORE} points`
               : startsIn > 0
                 ? "Match starting"
                 : "Waiting for question"}
@@ -256,40 +307,67 @@ function CsQuizView() {
       </header>
       <section
         aria-label="Live scores"
-        className="arena-scoreboard mt-7 space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-5"
+        className="arena-scoreboard mt-7 space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-5"
       >
         {scores.map((playerScore) => {
           const player = activeRoom.players.find(
             (item) => item.userId === playerScore.userId,
           );
           const isMe = playerScore.userId === session?.user.id;
+          const isLeader = leadingPlayerId === playerScore.userId;
+          const width = Math.min(
+            100,
+            Math.max(
+              playerScore.points === 0 ? 2 : 8,
+              Math.round((playerScore.points / QUIZ_TARGET_SCORE) * 100),
+            ),
+          );
           return (
             <div
               key={playerScore.userId}
-              className={`arena-score-row ${isMe ? "arena-score-row--self" : ""}`}
+              className={`arena-leader-row ${isMe ? "arena-leader-row--self" : ""}`}
             >
-              <div className="arena-score-heading">
+              <div className="arena-leader-heading">
                 <span
                   aria-hidden="true"
                   className="arena-player-avatar arena-player-avatar--small"
                 >
                   {(player?.username ?? "P").slice(0, 1).toUpperCase()}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-white">
-                  {player?.username ?? "Player"}
-                  {isMe ? " (you)" : ""}
-                </span>
-                <span className="font-mono text-sm text-slate-300">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                    <span
+                      className={`arena-leader-name truncate ${
+                        isLeader ? "is-leading" : isMe ? "is-self" : ""
+                      }`}
+                    >
+                      {player?.username ?? "Player"}
+                      {isMe ? " (you)" : ""}
+                    </span>
+                    {isLeader && (
+                      <span className="arena-player-tag arena-player-tag--leading">
+                        Leading
+                      </span>
+                    )}
+                    {player && !player.connected && (
+                      <span className="arena-player-tag">Reconnecting</span>
+                    )}
+                  </div>
+                  <span className="arena-leader-stat">
+                    {playerScore.points} of {QUIZ_TARGET_SCORE} points
+                  </span>
+                </div>
+                <span className="arena-wpm-value">
                   {playerScore.points}
-                  <span className="text-slate-500"> / {QUIZ_TARGET_SCORE}</span>
+                  <small>/ {QUIZ_TARGET_SCORE}</small>
                 </span>
               </div>
-              <div className="h-3 overflow-hidden rounded-full bg-slate-800">
+              <div className="arena-progress-track h-2 overflow-hidden rounded-full bg-slate-800">
                 <div
-                  className={`h-full rounded-full ${isMe ? "bg-cyan-300" : "bg-violet-400"}`}
-                  style={{
-                    width: `${Math.min(100, (playerScore.points / QUIZ_TARGET_SCORE) * 100)}%`,
-                  }}
+                  className={`arena-progress-fill h-full rounded-full transition-[width] duration-150 ${
+                    isLeader ? "is-leading bg-cyan-300" : "bg-indigo-400"
+                  }`}
+                  style={{ width: `${width}%` }}
                 />
               </div>
             </div>
@@ -299,30 +377,43 @@ function CsQuizView() {
       <section className="arena-question-panel mt-6 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-7">
         {gameQuestion ? (
           <>
-            <div className="mb-5 flex items-center gap-3">
-              <span className="rounded-full bg-violet-400/15 px-3 py-1 text-sm font-semibold capitalize text-violet-200">
-                {gameQuestion.difficulty}
-              </span>
-              <span className="text-sm text-slate-400">
-                {gameQuestion.points}{" "}
-                {gameQuestion.points === 1 ? "point" : "points"}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="arena-player-tag capitalize">
+                  {gameQuestion.difficulty}
+                </span>
+                <span className="text-xs uppercase tracking-[0.12em] text-slate-400">
+                  {gameQuestion.points}{" "}
+                  {gameQuestion.points === 1 ? "point" : "points"}
+                </span>
+              </div>
+              <span className="text-xs text-slate-500">
+                Type the exact answer below
               </span>
             </div>
-            <p className="text-2xl font-semibold leading-relaxed text-white">
-              {gameQuestion.text}
-            </p>
-            <div className="mt-6 h-2 overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="h-full bg-cyan-300 transition-[width]"
-                style={{
-                  width: `${Math.max(0, Math.min(100, (remainingMs / (QUIZ_ROUND_SECONDS * 1000)) * 100))}%`,
-                }}
-              />
+            <div className="arena-quiz-prompt rounded-xl border border-[#252525] bg-slate-950 p-5">
+              <p className="text-xl font-semibold leading-relaxed text-white sm:text-2xl">
+                {gameQuestion.text}
+              </p>
+              <div className="mt-5 h-1.5 overflow-hidden rounded-full bg-[#191919]">
+                <div
+                  className="arena-progress-fill is-leading h-full rounded-full transition-[width] duration-100"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (remainingMs / (QUIZ_ROUND_SECONDS * 1000)) * 100))}%`,
+                  }}
+                />
+              </div>
             </div>
             {gameRound ? (
               <div
                 aria-live="polite"
-                className={`arena-round-feedback mt-6 rounded-xl border border-cyan-500/30 bg-cyan-950/40 p-4 text-white ${gameRound.winnerId ? "arena-feedback--success" : ""}`}
+                className={`arena-round-feedback mt-5 rounded-xl border p-4 text-sm text-white ${
+                  gameRound.winnerId === session?.user.id
+                    ? "arena-feedback--success"
+                    : gameRound.winnerId
+                      ? ""
+                      : "arena-feedback--error"
+                }`}
               >
                 {gameRound.winnerId
                   ? `${activeRoom.players.find((player) => player.userId === gameRound.winnerId)?.username ?? "A player"} got it`
@@ -331,7 +422,7 @@ function CsQuizView() {
               </div>
             ) : (
               <form
-                className="mt-6 flex gap-3"
+                className="mt-5 flex gap-3"
                 onSubmit={(event) => {
                   event.preventDefault();
                   submitAnswer();
@@ -344,14 +435,14 @@ function CsQuizView() {
                   onChange={(event) => setAnswer(event.target.value)}
                   disabled={lockoutMs > 0 || !gameQuestion || remainingMs === 0}
                   placeholder="Type your answer"
-                  className="arena-answer-input min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-cyan-300 disabled:opacity-50"
+                  className="arena-answer-input min-w-0 flex-1 rounded-xl border border-[#252525] bg-slate-950 px-4 py-3 font-mono text-white outline-none transition-colors placeholder:font-sans placeholder:text-slate-500 disabled:opacity-50"
                 />
                 <button
                   type="submit"
                   disabled={
                     lockoutMs > 0 || !answer.trim() || remainingMs === 0
                   }
-                  className="arena-primary-button rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 disabled:opacity-50"
+                  className="arena-primary-button rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200 disabled:opacity-50"
                 >
                   Submit
                 </button>
@@ -360,14 +451,16 @@ function CsQuizView() {
             {lockoutMs > 0 && (
               <p
                 aria-live="polite"
-                className="arena-feedback--error mt-3 text-sm text-rose-200"
+                className="arena-feedback--error mt-3 rounded-lg border px-3 py-2 text-sm"
               >
                 Wrong answer, locked for {lockoutSeconds} seconds.
               </p>
             )}
           </>
         ) : (
-          <p className="text-slate-400">Waiting for the first question...</p>
+          <p className="text-sm text-slate-400">
+            Waiting for the first question...
+          </p>
         )}
       </section>
       <button
@@ -544,6 +637,11 @@ function TypeBattleView() {
     (best, player) => Math.max(best, player.correctChars),
     0,
   );
+  const playersAtLead = visibleProgress.filter(
+    (player) => player.correctChars === leader,
+  );
+  const leadingPlayerId =
+    leader > 0 && playersAtLead.length === 1 ? playersAtLead[0]?.userId : null;
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (
@@ -710,7 +808,7 @@ function TypeBattleView() {
                   )
                 : 8;
             const isMe = player.userId === session?.user.id;
-            const isLeader = gameProgress?.leaderId === player.userId;
+            const isLeader = leadingPlayerId === player.userId;
             return (
               <LeaderBar
                 key={player.userId}
