@@ -104,6 +104,12 @@ export interface RoomChange {
   closeReason?: RoomCloseReason;
 }
 
+export interface PendingRoomMembership {
+  code: string;
+  commit(): RoomState;
+  rollback(): boolean;
+}
+
 export class RoomManagerError extends Error {
   constructor(
     public readonly code: SocketErrorCode,
@@ -116,7 +122,13 @@ export class RoomManagerError extends Error {
 
 export class RoomManager {
   private readonly rooms = new Map<string, ManagedRoom>();
+  private readonly pendingCreates = new Map<string, ManagedRoom>();
   private readonly roomByUser = new Map<string, string>();
+  private readonly pendingRoomByUser = new Map<string, string>();
+  private readonly pendingSeatsByRoom = new Map<
+    string,
+    Map<string, RoomMember>
+  >();
   private readonly socketsByUser = new Map<string, Set<string>>();
   private readonly userBySocket = new Map<string, string>();
   private readonly closedCodes = new Map<string, number>();
@@ -199,9 +211,22 @@ export class RoomManager {
     identity: RoomIdentity,
     socketId: string,
   ): RoomState {
+    return this.prepareCreate(options, identity, socketId).commit();
+  }
+
+  /** Reserve a room without publishing it until its sockets join successfully. */
+  prepareCreate(
+    options: RoomCreatePayload,
+    identity: RoomIdentity,
+    socketId: string,
+  ): PendingRoomMembership {
     this.assertValidCreateOptions(options);
-    if (this.roomByUser.has(identity.userId)) this.throwAlreadyInRoom();
-    if (this.rooms.size >= this.maxRooms) {
+    if (
+      this.roomByUser.has(identity.userId) ||
+      this.pendingRoomByUser.has(identity.userId)
+    )
+      this.throwAlreadyInRoom();
+    if (this.rooms.size + this.pendingCreates.size >= this.maxRooms) {
       throw new RoomManagerError(
         "SERVER_BUSY",
         "The room server is full. Try again later.",
@@ -228,12 +253,69 @@ export class RoomManager {
       notice: null,
       lastActivityAt: now,
     };
-    this.rooms.set(code, room);
-    this.addToRoom(room, identity, socketId, "created");
-    return this.toRoomState(room);
+    this.trackSocket(identity.userId, socketId);
+    const member = this.makeMember(identity, socketId, now);
+    this.pendingCreates.set(code, room);
+    this.pendingRoomByUser.set(identity.userId, code);
+    let settled = false;
+    return {
+      code,
+      commit: () => {
+        if (
+          settled ||
+          this.pendingCreates.get(code) !== room ||
+          this.pendingRoomByUser.get(identity.userId) !== code
+        ) {
+          throw new RoomManagerError(
+            "SERVER_BUSY",
+            "Room creation could not be committed. Please try again.",
+          );
+        }
+        member.sockets.clear();
+        for (const id of this.socketsByUser.get(identity.userId) ?? [])
+          member.sockets.add(id);
+        if (member.sockets.size === 0) {
+          throw new RoomManagerError(
+            "SERVER_BUSY",
+            "Your connection closed before the room could be created. Try again.",
+          );
+        }
+        settled = true;
+        this.pendingCreates.delete(code);
+        this.pendingRoomByUser.delete(identity.userId);
+        room.players.push(member);
+        this.rooms.set(code, room);
+        this.roomByUser.set(identity.userId, code);
+        this.refreshIdleTimer(room);
+        this.notify(code, {
+          event: "created",
+          userId: identity.userId,
+          reason: "created",
+        });
+        return this.toRoomState(room);
+      },
+      rollback: () => {
+        if (settled) return false;
+        settled = true;
+        const wasReserved = this.pendingCreates.get(code) === room;
+        if (wasReserved) this.pendingCreates.delete(code);
+        if (this.pendingRoomByUser.get(identity.userId) === code)
+          this.pendingRoomByUser.delete(identity.userId);
+        return wasReserved;
+      },
+    };
   }
 
   join(codeInput: string, identity: RoomIdentity, socketId: string): RoomState {
+    return this.prepareJoin(codeInput, identity, socketId).commit();
+  }
+
+  /** Reserve one seat without exposing it until its sockets join successfully. */
+  prepareJoin(
+    codeInput: string,
+    identity: RoomIdentity,
+    socketId: string,
+  ): PendingRoomMembership {
     const code = codeInput.trim().toUpperCase();
     const room = this.rooms.get(code);
     if (!room) {
@@ -248,22 +330,88 @@ export class RoomManager {
     const currentCode = this.roomByUser.get(identity.userId);
     if (currentCode) {
       if (currentCode === code) {
-        return this.connect(identity, socketId) ?? this.toRoomState(room);
+        this.connect(identity, socketId);
+        return {
+          code,
+          commit: () => this.toRoomState(room),
+          rollback: () => true,
+        };
       }
       this.throwAlreadyInRoom();
     }
+    if (this.pendingRoomByUser.has(identity.userId)) this.throwAlreadyInRoom();
     if (room.status !== "lobby") {
       throw new RoomManagerError(
         "ROOM_STARTED",
         "This room has already started.",
       );
     }
-    if (room.players.length >= room.size) {
+    const pendingSeats = this.pendingSeatsByRoom.get(code) ?? new Map();
+    if (room.players.length + pendingSeats.size >= room.size) {
       throw new RoomManagerError("ROOM_FULL", "This room is full.");
     }
 
-    this.addToRoom(room, identity, socketId, "joined");
-    return this.toRoomState(room);
+    this.trackSocket(identity.userId, socketId);
+    const member = this.makeMember(identity, socketId, this.now());
+    const reservationId = randomUUID();
+    pendingSeats.set(reservationId, member);
+    this.pendingSeatsByRoom.set(code, pendingSeats);
+    this.pendingRoomByUser.set(identity.userId, code);
+    room.lastActivityAt = this.now();
+    this.refreshIdleTimer(room);
+    let settled = false;
+    const releaseReservation = () => {
+      const reservations = this.pendingSeatsByRoom.get(code);
+      reservations?.delete(reservationId);
+      if (reservations?.size === 0) this.pendingSeatsByRoom.delete(code);
+      if (this.pendingRoomByUser.get(identity.userId) === code)
+        this.pendingRoomByUser.delete(identity.userId);
+    };
+    return {
+      code,
+      commit: () => {
+        if (
+          settled ||
+          this.rooms.get(code) !== room ||
+          this.pendingSeatsByRoom.get(code)?.get(reservationId) !== member ||
+          this.pendingRoomByUser.get(identity.userId) !== code ||
+          room.status !== "lobby"
+        ) {
+          throw new RoomManagerError(
+            "ROOM_NOT_FOUND",
+            "The room changed before your seat could be confirmed. Try again.",
+          );
+        }
+        member.sockets.clear();
+        for (const id of this.socketsByUser.get(identity.userId) ?? [])
+          member.sockets.add(id);
+        if (member.sockets.size === 0) {
+          throw new RoomManagerError(
+            "SERVER_BUSY",
+            "Your connection closed before your seat could be confirmed. Try again.",
+          );
+        }
+        settled = true;
+        releaseReservation();
+        room.players.push(member);
+        this.roomByUser.set(identity.userId, code);
+        room.notice = null;
+        this.notify(code, {
+          event: "joined",
+          userId: identity.userId,
+          reason: "joined",
+        });
+        return this.toRoomState(room);
+      },
+      rollback: () => {
+        if (settled) return false;
+        settled = true;
+        const wasReserved =
+          this.pendingSeatsByRoom.get(code)?.get(reservationId) === member;
+        releaseReservation();
+        return wasReserved;
+      },
+    };
   }
 
   /** Explicit leave is idempotent and removes the user's whole room seat. */
@@ -322,6 +470,12 @@ export class RoomManager {
         "The room is not in the lobby.",
       );
     }
+    if ((this.pendingSeatsByRoom.get(room.code)?.size ?? 0) > 0) {
+      throw new RoomManagerError(
+        "SERVER_BUSY",
+        "A room update is still being applied. Try again in a moment.",
+      );
+    }
     if (room.players.length < MIN_PLAYERS_TO_START) {
       throw new RoomManagerError(
         "NEED_PLAYERS",
@@ -347,90 +501,136 @@ export class RoomManager {
     const roomId = room.roomId;
     let finalized = false;
     let game: Game | null = null;
+    let initializing = true;
+    const pendingInitializationEvents: Array<() => void> = [];
+    const runAfterInitialization = (callback: () => void) => {
+      if (initializing) pendingInitializationEvents.push(callback);
+      else callback();
+    };
     const events: GameEvents = {
       room: (event, payload) => {
-        if (game && this.isCurrentGame(room, game, roomId)) {
-          if (this.syncForfeitedMembers(room, game)) {
-            this.notify(room.code, {
-              event: "forfeit_status",
-              userId: null,
-              reason: "game_forfeit",
-            });
+        runAfterInitialization(() => {
+          if (game && this.isCurrentGame(room, game, roomId)) {
+            if (this.syncForfeitedMembers(room, game)) {
+              this.notify(room.code, {
+                event: "forfeit_status",
+                userId: null,
+                reason: "game_forfeit",
+              });
+            }
+            this.emitGame({ type: "room", code: room.code, event, payload });
           }
-          this.emitGame({ type: "room", code: room.code, event, payload });
-        }
+        });
       },
       player: (targetUserId, event, payload) => {
-        const target = room.players.find(
-          (player) => player.userId === targetUserId,
-        );
-        if (
-          game &&
-          this.isCurrentGame(room, game, roomId) &&
-          target &&
-          !target.forfeited
-        ) {
-          this.emitGame({
-            type: "player",
-            code: room.code,
-            userId: targetUserId,
-            event,
-            payload,
-          });
-        }
+        runAfterInitialization(() => {
+          const target = room.players.find(
+            (player) => player.userId === targetUserId,
+          );
+          if (
+            game &&
+            this.isCurrentGame(room, game, roomId) &&
+            target &&
+            !target.forfeited
+          ) {
+            this.emitGame({
+              type: "player",
+              code: room.code,
+              userId: targetUserId,
+              event,
+              payload,
+            });
+          }
+        });
       },
       status: (status) => {
-        if (
-          !game ||
-          !this.isCurrentGame(room, game, roomId) ||
-          status === "results"
-        )
-          return;
-        this.transitionStatus(room, status);
-        this.notify(room.code, {
-          event: status,
-          userId: null,
-          reason: `game_${status}`,
+        runAfterInitialization(() => {
+          if (
+            !game ||
+            !this.isCurrentGame(room, game, roomId) ||
+            status === "results"
+          )
+            return;
+          this.transitionStatus(room, status);
+          this.notify(room.code, {
+            event: status,
+            userId: null,
+            reason: `game_${status}`,
+          });
         });
       },
       end: (results, endReason) => {
-        if (!game || finalized || !this.isCurrentGame(room, game, roomId))
-          return;
-        const participantSnapshot = Object.freeze(
-          results.map((result) => Object.freeze({ ...result })),
-        );
-        const matchSnapshot: MatchSaveInput = Object.freeze({
-          matchId: game.matchId,
-          mode: room.mode,
-          roomSize: room.size,
-          durationSeconds: room.timerSeconds,
-          endReason: endReason satisfies MatchEndReason,
-          endedAt: new Date(this.now()).toISOString(),
-          playerCountAtStart: playersAtStart.length,
-          players: participantSnapshot,
-        });
-        finalized = true;
-        void finalizeOnce(matchSnapshot)
-          .then((outcome) =>
-            this.publishGameEnd(
-              room,
-              game!,
-              roomId,
-              participantSnapshot,
-              outcome,
-            ),
-          )
-          .catch((error: unknown) => {
-            console.error("Could not finalize the match results.", error);
-            this.publishGameEnd(room, game!, roomId, participantSnapshot, {
-              xpSaved: false,
-              players: [],
-            });
+        runAfterInitialization(() => {
+          if (!game || finalized || !this.isCurrentGame(room, game, roomId))
+            return;
+          const participantSnapshot = Object.freeze(
+            results.map((result) => Object.freeze({ ...result })),
+          );
+          const matchSnapshot: MatchSaveInput = Object.freeze({
+            matchId: game.matchId,
+            mode: room.mode,
+            roomSize: room.size,
+            durationSeconds: room.timerSeconds,
+            endReason: endReason satisfies MatchEndReason,
+            endedAt: new Date(this.now()).toISOString(),
+            playerCountAtStart: playersAtStart.length,
+            players: participantSnapshot,
           });
+          finalized = true;
+          void finalizeOnce(matchSnapshot)
+            .then((outcome) =>
+              this.publishGameEnd(
+                room,
+                game!,
+                roomId,
+                participantSnapshot,
+                outcome,
+              ),
+            )
+            .catch((error: unknown) => {
+              console.error("Could not finalize the match results.", error);
+              this.publishGameEnd(room, game!, roomId, participantSnapshot, {
+                xpSaved: false,
+                players: [],
+              });
+            });
+        });
       },
     };
 
-    game = this.gameFactory(room.mode, events);
+    let gameTimer: ReturnType<typeof setInterval> | undefined;
+    try {
+      game = this.gameFactory(room.mode, events);
+      const startsAt = this.now() + GAME_COUNTDOWN_SECONDS * 1000;
+      game.start(playersAtStart, { timerSeconds: room.timerSeconds }, startsAt);
+      gameTimer = setInterval(() => {
+        if (!game || !this.isCurrentGame(room, game, roomId)) return;
+        game.tick(this.now());
+        if (game.isFinished() && room.gameTimer) {
+          clearInterval(room.gameTimer);
+          room.gameTimer = undefined;
+        }
+      }, 100);
+      gameTimer.unref?.();
+    } catch {
+      initializing = false;
+      if (gameTimer) clearInterval(gameTimer);
+      if (game) {
+        try {
+          game.dispose();
+        } catch (disposeError) {
+          console.error(
+            "Could not dispose a failed game initialization.",
+            disposeError,
+          );
+        }
+      }
+      throw new RoomManagerError(
+        "SERVER_BUSY",
+        "Could not initialize the match. Please try again.",
+      );
+    }
+
     room.game = game;
     room.lastGameEnd = null;
     room.resultByUser.clear();
@@ -440,18 +640,10 @@ export class RoomManager {
     room.lastActivityAt = this.now();
     this.clearIdleTimer(room);
     this.transitionStatus(room, "countdown");
+    room.gameTimer = gameTimer;
+    initializing = false;
     this.notify(room.code, { event: "started", userId, reason: "host_start" });
-    const startsAt = this.now() + GAME_COUNTDOWN_SECONDS * 1000;
-    game.start(playersAtStart, { timerSeconds: room.timerSeconds }, startsAt);
-    room.gameTimer = setInterval(() => {
-      if (!this.isCurrentGame(room, game!, roomId)) return;
-      game!.tick(this.now());
-      if (game!.isFinished() && room.gameTimer) {
-        clearInterval(room.gameTimer);
-        room.gameTimer = undefined;
-      }
-    }, 100);
-    room.gameTimer.unref?.();
+    for (const publish of pendingInitializationEvents) publish();
     return this.toRoomState(room);
   }
 
@@ -1071,7 +1263,12 @@ export class RoomManager {
     for (let attempt = 0; attempt < 500; attempt += 1) {
       const code = this.generateCode().trim().toUpperCase();
       if (!isRoomCode(code)) continue;
-      if (!this.rooms.has(code) && !this.closedCodes.has(code)) return code;
+      if (
+        !this.rooms.has(code) &&
+        !this.pendingCreates.has(code) &&
+        !this.closedCodes.has(code)
+      )
+        return code;
     }
     throw new RoomManagerError(
       "SERVER_BUSY",

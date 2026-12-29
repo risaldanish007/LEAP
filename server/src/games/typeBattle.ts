@@ -139,6 +139,12 @@ export class TypeBattleGame implements Game {
   isFinished(): boolean {
     return this.finished;
   }
+
+  dispose(): void {
+    this.finished = true;
+    this.pendingProgress = false;
+  }
+
   getResults(): GameResult[] {
     return this.buildResults();
   }

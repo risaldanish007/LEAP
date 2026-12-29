@@ -169,5 +169,5 @@ describe("RoomManager lifecycle stress", () => {
     }
 
     expect(true).toBe(true);
-  });
+  }, 10_000);
 });

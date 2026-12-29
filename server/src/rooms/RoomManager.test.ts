@@ -11,6 +11,7 @@ import {
   assertRoomInvariants,
   type RoomIdentity,
 } from "./RoomManager.js";
+import type { Game, GameEvents } from "../games/Game.js";
 import { TypeBattleGame } from "../games/typeBattle.js";
 import { MatchSaveService, type MatchRpcClient } from "../games/saveMatch.js";
 
@@ -41,11 +42,255 @@ const playerThree: RoomIdentity = {
   domain: "mern",
 };
 
+function makeTestGame(
+  start: Game["start"],
+  dispose: Game["dispose"] = () => {},
+): Game {
+  let finished = false;
+  return {
+    matchId: "20000000-0000-4000-8000-000000000001",
+    start,
+    dispose,
+    onPlayerEvent: () => {},
+    tick: () => {},
+    getView: () => ({}),
+    isFinished: () => finished,
+    getResults: () => [],
+    forfeit: () => {
+      finished = true;
+    },
+  };
+}
+
 afterEach(() => {
   vi.useRealTimers();
 });
 
 describe("RoomManager", () => {
+  it("starts a game successfully and publishes initialization events after the countdown snapshot", () => {
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: (_mode, events) =>
+        makeTestGame((_players, _options, startsAt) => {
+          events.room("game:countdown", { startsAt });
+        }),
+    });
+    manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+    const published: string[] = [];
+    manager.subscribeChanges(({ state }) => {
+      if (state) published.push(`state:${state.status}`);
+    });
+    manager.subscribeGame((event) => {
+      if (event.type === "room") published.push(event.event);
+    });
+
+    const state = manager.start(host.userId);
+
+    expect(state.status).toBe("countdown");
+    expect(published).toEqual(["state:countdown", "game:countdown"]);
+    expect(manager.getDebugSnapshot().timers).toBe(1);
+  });
+
+  it("keeps the room in lobby when the game factory throws", () => {
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: () => {
+        throw new Error("factory failed");
+      },
+    });
+    manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+    const before = manager.getRoom("ABC234");
+
+    expect(() => manager.start(host.userId)).toThrow(
+      "Could not initialize the match. Please try again.",
+    );
+    expect(manager.getRoom("ABC234")).toEqual(before);
+    expect(manager.getDebugSnapshot().timers).toBe(1);
+    assertRoomInvariants(manager);
+  });
+
+  it("disposes a game whose start method throws and discards its buffered events", () => {
+    const dispose = vi.fn();
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: (_mode, events) =>
+        makeTestGame(() => {
+          events.room("game:countdown", {});
+          throw new Error("start failed");
+        }, dispose),
+    });
+    manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+    const gameEvents: string[] = [];
+    manager.subscribeGame((event) => {
+      if (event.type === "room") gameEvents.push(event.event);
+    });
+
+    expect(() => manager.start(host.userId)).toThrow(
+      "Could not initialize the match. Please try again.",
+    );
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(gameEvents).toEqual([]);
+    expect(manager.getRoom("ABC234")?.status).toBe("lobby");
+    expect(manager.getDebugSnapshot().timers).toBe(1);
+    assertRoomInvariants(manager);
+  });
+
+  it("clears a timer created by a partially initialized game", () => {
+    vi.useFakeTimers();
+    const callback = vi.fn();
+    let partialTimer: number | undefined;
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: () =>
+        makeTestGame(
+          () => {
+            partialTimer = setTimeout(callback, 100);
+            throw new Error("partial initialization failed");
+          },
+          () => {
+            if (partialTimer) clearTimeout(partialTimer);
+          },
+        ),
+    });
+    manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+
+    expect(() => manager.start(host.userId)).toThrow(
+      "Could not initialize the match. Please try again.",
+    );
+    vi.advanceTimersByTime(100);
+
+    expect(callback).not.toHaveBeenCalled();
+    expect(manager.getRoom("ABC234")?.status).toBe("lobby");
+    expect(manager.getDebugSnapshot().timers).toBe(1);
+  });
+
+  it("allows only one of two simultaneous starts to initialize a game", async () => {
+    const startGame = vi.fn();
+    const factory = vi.fn(() => makeTestGame(startGame));
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: factory,
+    });
+    manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+
+    const outcomes = await Promise.allSettled([
+      Promise.resolve().then(() => manager.start(host.userId)),
+      Promise.resolve().then(() => manager.start(host.userId)),
+    ]);
+
+    expect(
+      outcomes.filter((outcome) => outcome.status === "fulfilled"),
+    ).toHaveLength(1);
+    expect(
+      outcomes.filter((outcome) => outcome.status === "rejected"),
+    ).toHaveLength(1);
+    expect(factory).toHaveBeenCalledOnce();
+    expect(startGame).toHaveBeenCalledOnce();
+    expect(manager.getRoom("ABC234")?.status).toBe("countdown");
+  });
+
+  it("allows a new start attempt after initialization fails", () => {
+    let attempts = 0;
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: (_mode, events) => {
+        attempts += 1;
+        if (attempts === 1)
+          return makeTestGame(() => {
+            throw new Error("first attempt failed");
+          });
+        return new TypeBattleGame(events, 1);
+      },
+    });
+    manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+
+    expect(() => manager.start(host.userId)).toThrow(
+      "Could not initialize the match. Please try again.",
+    );
+    expect(manager.start(host.userId).status).toBe("countdown");
+    expect(attempts).toBe(2);
+  });
+
+  it("does not construct a game when a non-host attempts to start", () => {
+    const factory = vi.fn(
+      (_mode: string, events: GameEvents) => new TypeBattleGame(events, 1),
+    );
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: factory,
+    });
+    manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+
+    expect(() => manager.start(playerTwo.userId)).toThrow(
+      "Only the host can start the match.",
+    );
+    expect(factory).not.toHaveBeenCalled();
+    expect(manager.getRoom("ABC234")?.status).toBe("lobby");
+  });
+
+  it("continues from a successful countdown into the active game", async () => {
+    vi.useFakeTimers();
+    const manager = new RoomManager({
+      generateCode: () => "ABC234",
+      gameFactory: (_mode, events) => new TypeBattleGame(events, 1),
+    });
+    manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+
+    expect(manager.start(host.userId).status).toBe("countdown");
+    await vi.advanceTimersByTimeAsync(3_100);
+
+    expect(manager.getRoom("ABC234")?.status).toBe("playing");
+  });
+
+  it("keeps another room running when a failed initialization is disposed", async () => {
+    vi.useFakeTimers();
+    const codes = ["ABC234", "XYZ789"];
+    const partialCallback = vi.fn();
+    const dispose = vi.fn(() => clearTimeout(partialTimer));
+    let partialTimer: number | undefined;
+    let factoryCalls = 0;
+    const manager = new RoomManager({
+      generateCode: () => codes.shift() ?? "DEF234",
+      gameFactory: (_mode, events) => {
+        factoryCalls += 1;
+        if (factoryCalls === 1) {
+          return makeTestGame(() => {
+            partialTimer = setTimeout(partialCallback, 50);
+            throw new Error("first room fails");
+          }, dispose);
+        }
+        return new TypeBattleGame(events, 1);
+      },
+    });
+    manager.create({ ...roomOptions, size: 2 }, host, "socket-host");
+    manager.join("ABC234", playerTwo, "socket-two");
+    manager.create({ ...roomOptions, size: 2 }, playerThree, "socket-three");
+    manager.join(
+      "XYZ789",
+      { ...host, userId: "10000000-0000-4000-8000-000000000004" },
+      "socket-four",
+    );
+
+    expect(() => manager.start(host.userId)).toThrow(
+      "Could not initialize the match. Please try again.",
+    );
+    expect(manager.start(playerThree.userId).status).toBe("countdown");
+    await vi.advanceTimersByTimeAsync(3_100);
+
+    expect(manager.getRoom("ABC234")?.status).toBe("lobby");
+    expect(manager.getRoom("XYZ789")?.status).toBe("playing");
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(partialCallback).not.toHaveBeenCalled();
+  });
+
   it("[D-02] removes a leaving host from membership, lookup, and the broadcast snapshot", () => {
     const manager = new RoomManager({ generateCode: () => "ABC234" });
     manager.create(roomOptions, host, "socket-host");

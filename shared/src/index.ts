@@ -49,6 +49,7 @@ export interface Profile {
   xp: number;
   level: number;
   best_wpm: number;
+  featured_badges: string[];
   role: string;
   created_at: string;
 }

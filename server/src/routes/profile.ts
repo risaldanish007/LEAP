@@ -1,6 +1,8 @@
 import { Router } from "express";
+import { z } from "zod";
 import {
   DOMAIN_CHANGE_COOLDOWN_DAYS,
+  domainIdSchema,
   profileDomainSchema,
   type Profile,
 } from "@leap/shared";
@@ -8,7 +10,12 @@ import { requireAuth } from "../lib/auth.js";
 import { checkDomainChange } from "../lib/domainChange.js";
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
 import { createRateLimiter } from "../lib/rateLimit.js";
+import { featuredBadgesFromQuery } from "../lib/profileData.js";
 import { createProfileForUser } from "./createProfile.js";
+import {
+  canFeatureBadges,
+  featuredBadgeSelectionSchema,
+} from "../lib/featuredBadges.js";
 import {
   handleLeaderboardRequest,
   leaderboardRateLimit,
@@ -17,6 +24,45 @@ import {
 export const profileRouter = Router();
 
 profileRouter.use(requireAuth);
+
+const publicProfileSchema = z
+  .object({
+    username: z.string(),
+    domain: domainIdSchema,
+    level: z.number().int().min(1),
+    best_wpm: z.number().int().min(0),
+    featured_badges: z.array(z.string()).max(3),
+  })
+  .strict();
+
+let warnedMissingFeaturedBadgesColumn = false;
+
+async function loadFeaturedBadges(userId: string): Promise<{
+  featuredBadges: string[];
+  error: { code: string; message: string } | null;
+}> {
+  const { data, error } = await supabaseAdmin
+    .from("profiles")
+    .select("featured_badges")
+    .eq("id", userId)
+    .maybeSingle();
+
+  const result = featuredBadgesFromQuery(error, data?.featured_badges);
+  if (result.migrationMissing) {
+    if (!warnedMissingFeaturedBadgesColumn) {
+      console.warn(
+        "Profile featured_badges migration is not applied; returning an empty featured badge list.",
+      );
+      warnedMissingFeaturedBadgesColumn = true;
+    }
+    return { featuredBadges: result.featuredBadges, error: null };
+  }
+  if (result.error) return { featuredBadges: [], error: result.error };
+  return {
+    featuredBadges: result.featuredBadges,
+    error: null,
+  };
+}
 
 profileRouter.get("/leaderboard", leaderboardRateLimit, (request, response) => {
   void handleLeaderboardRequest(request, response);
@@ -35,12 +81,71 @@ profileRouter.get("/me", async (_request, response) => {
     .maybeSingle();
 
   if (error) {
+    console.error("GET /api/me profile query failed", {
+      code: error.code,
+      message: error.message,
+    });
     response.status(500).json({ error: "Could not load your profile." });
     return;
   }
 
-  response.json(data);
+  if (!data) {
+    response.json(null);
+    return;
+  }
+  const featured = await loadFeaturedBadges(userId);
+  if (featured.error) {
+    console.error("GET /api/me featured badge query failed", {
+      code: featured.error.code,
+      message: featured.error.message,
+    });
+    response.status(500).json({ error: "Could not load your profile." });
+    return;
+  }
+  response.json({ ...data, featured_badges: featured.featuredBadges });
 });
+
+profileRouter.get(
+  "/profile/public/:username",
+  createRateLimiter(30, 60_000),
+  async (request, response) => {
+    const username = z
+      .string()
+      .min(3)
+      .max(16)
+      .regex(/^[A-Za-z0-9_]+$/)
+      .safeParse(request.params.username);
+    if (!username.success) {
+      response.status(404).json({ error: "Player profile not found." });
+      return;
+    }
+    try {
+      const { data, error } = await supabaseAdmin
+        .from("profiles")
+        .select("id, username, domain, level, best_wpm")
+        .ilike("username", username.data.replaceAll("_", "\\_"))
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        response.status(404).json({ error: "Player profile not found." });
+        return;
+      }
+      const featured = await loadFeaturedBadges(data.id);
+      if (featured.error) throw featured.error;
+      response.json(
+        publicProfileSchema.parse({
+          username: data.username,
+          domain: data.domain,
+          level: data.level,
+          best_wpm: data.best_wpm,
+          featured_badges: featured.featuredBadges,
+        }),
+      );
+    } catch {
+      response.status(500).json({ error: "Could not load this profile." });
+    }
+  },
+);
 
 profileRouter.post(
   "/profile",
@@ -64,7 +169,14 @@ profileRouter.post(
           )
           .eq("id", id)
           .maybeSingle();
-        return { profile: data, error: Boolean(error) };
+        const featured = data ? await loadFeaturedBadges(id) : null;
+        return {
+          profile:
+            data && featured && !featured.error
+              ? { ...data, featured_badges: featured.featuredBadges }
+              : null,
+          error: Boolean(error || featured?.error),
+        };
       },
       async createProfile(input) {
         const { data, error } = await supabaseAdmin
@@ -75,8 +187,19 @@ profileRouter.post(
             p_email_normalized: input.emailNormalized,
           })
           .maybeSingle();
+        const profileData = data as Record<string, unknown> | null;
         return {
-          profile: data as Profile | null,
+          profile: profileData
+            ? ({
+                ...profileData,
+                featured_badges: Array.isArray(profileData.featured_badges)
+                  ? profileData.featured_badges.filter(
+                      (badgeId): badgeId is string =>
+                        typeof badgeId === "string",
+                    )
+                  : [],
+              } as Profile)
+            : null,
           errorMessage: error?.message ?? null,
           errorCode: error?.code,
           errorConstraint: error?.message.match(
@@ -165,14 +288,101 @@ profileRouter.patch("/profile/domain", async (request, response) => {
     return;
   }
   if (error || !data) {
+    if (error) {
+      console.error("PATCH /api/profile/domain failed", {
+        code: error.code,
+        message: error.message,
+      });
+    }
+    response.status(500).json({ error: "Could not update your domain." });
+    return;
+  }
+
+  const featured = await loadFeaturedBadges(userId);
+  if (featured.error) {
+    console.error("PATCH /api/profile/domain featured badge query failed", {
+      code: featured.error.code,
+      message: featured.error.message,
+    });
     response.status(500).json({ error: "Could not update your domain." });
     return;
   }
 
   response.json({
-    profile: data,
+    profile: { ...data, featured_badges: featured.featuredBadges },
     nextAllowedAt: new Date(
       now.getTime() + DOMAIN_CHANGE_COOLDOWN_DAYS * 24 * 60 * 60 * 1000,
     ).toISOString(),
   });
 });
+
+profileRouter.patch(
+  "/profile/featured-badges",
+  createRateLimiter(12, 60_000),
+  async (request, response) => {
+    const parsed = featuredBadgeSelectionSchema.safeParse(
+      request.body?.badgeIds,
+    );
+    if (!parsed.success) {
+      response.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Choose up to three badges.",
+      });
+      return;
+    }
+
+    const badgeIds = parsed.data;
+    const userId = response.locals.userId as string;
+    const selectedBadgeIds = badgeIds.filter(Boolean);
+    if (selectedBadgeIds.length > 0) {
+      const { data, error } = await supabaseAdmin
+        .from("user_badges")
+        .select("badge_id")
+        .eq("user_id", userId)
+        .in("badge_id", selectedBadgeIds);
+      if (error) {
+        response.status(500).json({ error: "Could not verify earned badges." });
+        return;
+      }
+      if (
+        !canFeatureBadges(
+          selectedBadgeIds,
+          (data ?? []).map((row) => row.badge_id),
+        )
+      ) {
+        response.status(400).json({
+          error: "Choose only valid badges you have earned.",
+        });
+        return;
+      }
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from("profiles")
+      .update({ featured_badges: badgeIds })
+      .eq("id", userId)
+      .select("featured_badges")
+      .maybeSingle();
+    if (error?.code === "42703") {
+      console.error("PATCH /api/profile/featured-badges failed", {
+        code: error.code,
+        message: error.message,
+      });
+      response.status(503).json({
+        error:
+          "Featured badge saving is unavailable until the profile database migration is applied.",
+      });
+      return;
+    }
+    if (error || !data) {
+      if (error) {
+        console.error("PATCH /api/profile/featured-badges failed", {
+          code: error.code,
+          message: error.message,
+        });
+      }
+      response.status(500).json({ error: "Could not save featured badges." });
+      return;
+    }
+    response.json({ featuredBadges: data.featured_badges });
+  },
+);

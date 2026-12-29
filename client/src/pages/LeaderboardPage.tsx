@@ -170,7 +170,12 @@ function LeaderboardRow({
         #{entry.rank}
       </span>
       <div className="min-w-0">
-        <p className="truncate font-semibold text-white">{entry.username}</p>
+        <Link
+          className="block truncate font-semibold text-white transition-colors hover:text-slate-300"
+          to={`/profile/${encodeURIComponent(entry.username)}`}
+        >
+          {entry.username}
+        </Link>
         <p className="text-xs text-slate-400">{entry.title}</p>
         <p className="mt-1 text-xs text-slate-400 sm:hidden">
           {domain?.name ?? entry.domain} | Level {entry.level} |{" "}

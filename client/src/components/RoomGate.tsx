@@ -1,12 +1,19 @@
 import { useEffect, type ReactNode } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useSocket } from "../socket/SocketProvider.js";
+import { getRoomExitRedirect, ROOM_EXIT_ROUTE } from "./roomNavigation.js";
 
 export function RoomGate() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { room, roomStore, gameEnd, navigationIntent, clearNavigationIntent } =
-    useSocket();
+  const {
+    room,
+    roomStore,
+    gameEnd,
+    socketError,
+    navigationIntent,
+    clearNavigationIntent,
+  } = useSocket();
   const createOrJoinPage =
     location.pathname === "/rooms/create" ||
     location.pathname === "/rooms/join";
@@ -14,6 +21,25 @@ export function RoomGate() {
   const routeCode = routeMatch?.[1]?.toUpperCase();
 
   useEffect(() => {
+    const exitRedirect = getRoomExitRedirect(
+      location.pathname,
+      roomStore,
+      socketError?.code ?? null,
+    );
+    if (exitRedirect) {
+      navigate(exitRedirect, { replace: true });
+      return;
+    }
+    if (location.pathname === ROOM_EXIT_ROUTE) {
+      if (room)
+        navigate(
+          room.status === "lobby"
+            ? `/room/${room.code}`
+            : `/room/${room.code}/game`,
+          { replace: true },
+        );
+      return;
+    }
     if (!room) return;
     if (navigationIntent && navigationIntent === room.code) {
       clearNavigationIntent();
@@ -46,7 +72,9 @@ export function RoomGate() {
     }
   }, [
     room,
+    roomStore.kind,
     gameEnd,
+    socketError,
     navigationIntent,
     clearNavigationIntent,
     createOrJoinPage,
@@ -60,17 +88,6 @@ export function RoomGate() {
       <GateMessage title="You are already in a room">
         <Link className="font-semibold text-cyan-300" to={`/room/${room.code}`}>
           Open your current room ({room.code})
-        </Link>
-      </GateMessage>
-    );
-  }
-
-  if (roomStore.kind === "ended" && routeCode) {
-    return (
-      <GateMessage title="Room ended">
-        <p className="text-slate-400">{roomStore.message}</p>
-        <Link className="font-semibold text-cyan-300" to="/">
-          Back home
         </Link>
       </GateMessage>
     );

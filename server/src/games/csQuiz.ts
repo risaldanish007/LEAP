@@ -240,6 +240,12 @@ export class CsQuizGame implements Game {
   isFinished(): boolean {
     return this.finished;
   }
+
+  dispose(): void {
+    this.finished = true;
+    this.lockouts.clear();
+  }
+
   getResults(): GameResult[] {
     return this.buildResults();
   }

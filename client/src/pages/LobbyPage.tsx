@@ -4,6 +4,8 @@ import { Link, useParams } from "react-router-dom";
 import { roomJoinSchema, SOCKET_EVENTS } from "@leap/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import { useSocket } from "../socket/SocketProvider.js";
+import { runRoomAction } from "../socket/roomActions.js";
+import "./LobbyPage.css";
 
 export function LobbyPage() {
   const { code: rawCode = "" } = useParams();
@@ -11,11 +13,15 @@ export function LobbyPage() {
   const {
     socket,
     room,
+    roomStore,
     socketError,
     connectionError,
     connected,
     clearSocketError,
     acceptRoomSnapshot,
+    acceptJoinedRoomSnapshot,
+    markRoomEnded,
+    leaveRoom: requestRoomLeave,
   } = useSocket();
   const requestedCode = useRef<string | null>(null);
   const [copiedMessage, setCopiedMessage] = useState("");
@@ -46,23 +52,42 @@ export function LobbyPage() {
 
   useEffect(() => {
     if (!roomCode || !connected || !socket || activeRoom) return;
+    if (roomStore.kind === "ended" && roomStore.code === roomCode) return;
     if (requestedCode.current === roomCode || socketError) return;
 
     requestedCode.current = roomCode;
-    socket.emit(SOCKET_EVENTS.roomJoin, { code: roomCode }, (result) => {
-      if (!result.ok) {
-        setActionError(result.message);
-        return;
-      }
-      acceptRoomSnapshot(result.snapshot);
+    void runRoomAction(
+      socket,
+      (timeoutMs) =>
+        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomJoin, {
+          code: roomCode,
+        }),
+      (timeoutMs) =>
+        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
+      { type: "join", userId: session?.user.id ?? "", code: roomCode },
+    ).then((outcome) => {
+      if (outcome.kind === "unknown") {
+        if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
+        setActionError(outcome.message);
+      } else if (outcome.kind === "recovered") {
+        acceptJoinedRoomSnapshot(outcome.snapshot);
+      } else if (!outcome.result.ok) {
+        setActionError(outcome.result.message);
+        if (outcome.result.code === "ROOM_NOT_FOUND")
+          markRoomEnded(outcome.result.message, null, roomCode);
+      } else acceptJoinedRoomSnapshot(outcome.result.snapshot);
     });
   }, [
     roomCode,
     connected,
     socket,
     activeRoom,
+    roomStore,
     socketError,
     acceptRoomSnapshot,
+    acceptJoinedRoomSnapshot,
+    markRoomEnded,
+    session?.user.id,
   ]);
 
   async function copyValue(value: string, label: string) {
@@ -75,28 +100,43 @@ export function LobbyPage() {
   }
 
   function leaveRoom() {
-    if (!socket || !activeRoom || leaving) return;
+    if (!activeRoom || leaving) return;
     setActionError("");
     setLeaving(true);
-    socket.emit(SOCKET_EVENTS.roomLeave, {}, (result) => {
-      setLeaving(false);
-      if (!result.ok) setActionError(result.message);
-    });
+    void requestRoomLeave()
+      .catch((error: unknown) => {
+        setActionError(
+          error instanceof Error ? error.message : "Could not leave the room.",
+        );
+      })
+      .finally(() => setLeaving(false));
   }
 
-  function startRoom() {
+  async function startRoom() {
     if (!socket || !activeRoom || starting || startReason) return;
     clearSocketError();
     setActionError("");
     setStarting(true);
-    socket.emit(SOCKET_EVENTS.roomStart, {}, (result) => {
-      setStarting(false);
-      if (!result.ok) {
-        setActionError(result.message);
-        return;
-      }
-      acceptRoomSnapshot(result.snapshot);
-    });
+    const outcome = await runRoomAction(
+      socket,
+      (timeoutMs) =>
+        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomStart, {}),
+      (timeoutMs) =>
+        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
+      {
+        type: "start",
+        userId: session?.user.id ?? "",
+        roomId: activeRoom.roomId,
+      },
+    );
+    setStarting(false);
+    if (outcome.kind === "unknown") {
+      if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
+      setActionError(outcome.message);
+    } else if (outcome.kind === "recovered") {
+      acceptRoomSnapshot(outcome.snapshot);
+    } else if (!outcome.result.ok) setActionError(outcome.result.message);
+    else acceptRoomSnapshot(outcome.result.snapshot);
   }
 
   if (isEnded) {
@@ -138,23 +178,43 @@ export function LobbyPage() {
         : null;
 
   return (
-    <main className="mx-auto min-h-screen max-w-4xl px-5 pb-12 pt-28 sm:px-10">
+    <main className="arena-page lobby-page">
       <Link
         className="text-sm font-medium text-cyan-300 hover:text-cyan-200"
         to="/"
       >
         Home
       </Link>
-      <div className="mt-7 flex flex-wrap items-end justify-between gap-4">
+      <header className="arena-room-header mt-7 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
-            Lobby
+          <p className="arena-eyebrow text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
+            <span aria-hidden="true" className="arena-status-led" />
+            Pre-match lobby
           </p>
-          <h1 className="mt-2 text-3xl font-bold text-white">
-            Room {activeRoom.code}
+          <h1 className="mt-2 text-3xl font-bold text-white sm:text-4xl">
+            Room <span className="arena-room-code">{activeRoom.code}</span>
           </h1>
+          <p className="mt-2 text-sm text-slate-400">
+            {startReason ??
+              "All challengers are connected. The match can begin."}
+          </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="lobby-header-actions flex flex-wrap gap-2">
+          <div
+            className={`lobby-live-state ${connected ? "is-live" : "is-reconnecting"}`}
+            role="status"
+          >
+            <span aria-hidden="true" />
+            {connected ? "Live" : "Reconnecting"}
+          </div>
+          <div
+            aria-label={`${activeRoom.players.length} of ${activeRoom.size} players`}
+            className="lobby-header-count"
+          >
+            <span>{String(activeRoom.players.length).padStart(2, "0")}</span>
+            <span aria-hidden="true">/</span>
+            <span>{String(activeRoom.size).padStart(2, "0")}</span>
+          </div>
           <CopyButton onClick={() => void copyValue(activeRoom.code, "Code")}>
             <Copy aria-hidden="true" className="size-4" />
             Copy code
@@ -164,7 +224,7 @@ export function LobbyPage() {
             Copy invite link
           </CopyButton>
         </div>
-      </div>
+      </header>
 
       {copiedMessage && (
         <p aria-live="polite" className="mt-3 text-sm text-cyan-200">
@@ -181,123 +241,223 @@ export function LobbyPage() {
         </p>
       )}
 
-      <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
-        <h2 className="text-lg font-semibold text-white">
-          Players{" "}
-          <span className="text-slate-400">
-            ({activeRoom.players.length}/{activeRoom.size})
-          </span>
-        </h2>
-        <ul className="mt-4 divide-y divide-slate-800">
-          {activeRoom.players.map((player) => (
+      <section className="lobby-arena-panel arena-panel mt-8 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-6">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-800 pb-4">
+          <div>
+            <p className="arena-micro-label">Arena roster</p>
+            <h2 className="mt-1 text-lg font-semibold text-white">
+              Players{" "}
+              <span className="text-slate-400">/ {activeRoom.size}</span>
+            </h2>
+          </div>
+          <p className="arena-waiting-label" role="status">
+            <span aria-hidden="true" className="arena-status-led" />
+            {startReason ? "Waiting for players" : "Ready to start"}
+            <span className="arena-count">
+              {String(activeRoom.players.length).padStart(2, "0")} /{" "}
+              {String(activeRoom.size).padStart(2, "0")}
+            </span>
+          </p>
+        </div>
+        <ul className="arena-player-grid mt-4">
+          {activeRoom.players.map((player, index) => (
             <li
-              className="flex flex-wrap items-center justify-between gap-3 py-4 first:pt-0 last:pb-0"
+              className={`lobby-player-card arena-player-slot ${player.userId === session?.user.id ? "arena-player-slot--self" : ""}`}
               key={player.userId}
             >
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="truncate font-semibold text-white">
-                  {player.username}
+              <span aria-hidden="true" className="lobby-player-number">
+                {String(index + 1).padStart(2, "0")}
+              </span>
+              <div className="arena-player-primary">
+                <span aria-hidden="true" className="arena-player-avatar">
+                  {player.username.slice(0, 1).toUpperCase()}
                 </span>
-                {player.isHost && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/10 px-2 py-1 text-xs text-amber-200">
-                    <Crown aria-hidden="true" className="size-3.5" /> Host
-                  </span>
-                )}
-                {!player.connected && (
-                  <span className="rounded-full bg-amber-400/10 px-2 py-1 text-xs text-amber-200">
-                    Reconnecting
-                  </span>
+                <div className="lobby-player-copy min-w-0">
+                  <div className="lobby-player-name-row flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="lobby-player-name truncate font-semibold text-white">
+                      {player.username}
+                    </span>
+                    {player.userId === session?.user.id && (
+                      <span className="lobby-player-you">You</span>
+                    )}
+                    {player.isHost && (
+                      <span className="lobby-host-label arena-player-tag arena-player-tag--host">
+                        <Crown aria-hidden="true" className="size-3" /> Host
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Level {player.level} <span aria-hidden="true">·</span>{" "}
+                    {player.domain}
+                  </p>
+                </div>
+              </div>
+              <div className="lobby-player-actions arena-player-state">
+                <span
+                  aria-label={player.connected ? "Connected" : "Reconnecting"}
+                  className={`lobby-player-connection arena-connection-dot ${player.connected ? "is-connected" : "is-reconnecting"}`}
+                  role="img"
+                />
+                <span className="text-xs text-slate-400">
+                  {player.connected ? "Connected" : "Reconnecting"}
+                </span>
+                {isHost && activeRoom.status === "lobby" && !player.isHost && (
+                  <button
+                    className="arena-quiet-button rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:border-slate-500"
+                    disabled={kickingUserId !== null}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `Remove ${player.username} from this room?`,
+                        )
+                      ) {
+                        if (!socket || kickingUserId) return;
+                        setActionError("");
+                        setKickingUserId(player.userId);
+                        void runRoomAction(
+                          socket,
+                          (timeoutMs) =>
+                            socket
+                              .timeout(timeoutMs)
+                              .emitWithAck(SOCKET_EVENTS.roomKick, {
+                                userId: player.userId,
+                              }),
+                          (timeoutMs) =>
+                            socket
+                              .timeout(timeoutMs)
+                              .emitWithAck(SOCKET_EVENTS.roomSync),
+                          {
+                            type: "kick",
+                            userId: session?.user.id ?? "",
+                            roomId: activeRoom.roomId,
+                            targetUserId: player.userId,
+                          },
+                        ).then((outcome) => {
+                          setKickingUserId(null);
+                          if (outcome.kind === "unknown") {
+                            if (outcome.snapshot)
+                              acceptRoomSnapshot(outcome.snapshot);
+                            setActionError(outcome.message);
+                          } else if (outcome.kind === "recovered") {
+                            acceptRoomSnapshot(outcome.snapshot);
+                          } else if (!outcome.result.ok) {
+                            setActionError(outcome.result.message);
+                          } else acceptRoomSnapshot(outcome.result.snapshot);
+                        });
+                      }
+                    }}
+                    type="button"
+                  >
+                    {kickingUserId === player.userId ? "Removing..." : "Remove"}
+                  </button>
                 )}
               </div>
-              <p className="text-sm text-slate-400">
-                Level {player.level} <span className="px-1">|</span>{" "}
-                {player.domain}
-              </p>
-              {isHost && activeRoom.status === "lobby" && !player.isHost && (
-                <button
-                  className="rounded-lg border border-rose-800 px-3 py-2 text-sm font-semibold text-rose-200 hover:bg-rose-950/60"
-                  disabled={kickingUserId !== null}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `Remove ${player.username} from this room?`,
-                      )
-                    ) {
-                      if (!socket || kickingUserId) return;
-                      setActionError("");
-                      setKickingUserId(player.userId);
-                      socket.emit(
-                        SOCKET_EVENTS.roomKick,
-                        { userId: player.userId },
-                        (result) => {
-                          setKickingUserId(null);
-                          if (!result.ok) {
-                            setActionError(result.message);
-                            return;
-                          }
-                          acceptRoomSnapshot(result.snapshot);
-                        },
-                      );
-                    }
-                  }}
-                  type="button"
-                >
-                  {kickingUserId === player.userId ? "Removing..." : "Kick"}
-                </button>
-              )}
+            </li>
+          ))}
+          {Array.from({
+            length: Math.max(0, activeRoom.size - activeRoom.players.length),
+          }).map((_, index) => (
+            <li
+              aria-label="Open player slot"
+              className="lobby-player-card lobby-player-card--empty arena-player-slot arena-player-slot--empty"
+              key={`open-slot-${index}`}
+            >
+              <span aria-hidden="true" className="arena-empty-avatar">
+                +
+              </span>
+              <div>
+                <p className="arena-micro-label">Open slot</p>
+                <p className="mt-1 text-sm text-slate-500">
+                  Awaiting challenger
+                </p>
+              </div>
+              <span className="arena-slot-index">
+                {String(activeRoom.players.length + index + 1).padStart(2, "0")}
+              </span>
             </li>
           ))}
         </ul>
       </section>
 
-      <section className="mt-5 grid gap-3 sm:grid-cols-3">
-        <RoomSetting
-          label="Mode"
-          value={
-            activeRoom.mode === "type-battle" ? "Type Battle" : activeRoom.mode
-          }
-        />
-        <RoomSetting label="Room size" value={`${activeRoom.size} players`} />
-        <RoomSetting
-          label="Timer"
-          value={`${activeRoom.timerSeconds} seconds`}
-        />
+      <section aria-label="Room settings" className="lobby-room-facts">
+        <p className="lobby-section-kicker">Match details / 02</p>
+        <div className="lobby-facts-grid">
+          <RoomSetting
+            label="Mode"
+            value={
+              activeRoom.mode === "type-battle"
+                ? "Type Battle"
+                : activeRoom.mode
+            }
+          />
+          <RoomSetting
+            label="Capacity"
+            value={`${activeRoom.players.length} / ${activeRoom.size} players`}
+          />
+          <RoomSetting
+            label="Timer"
+            value={
+              activeRoom.timerSeconds === null
+                ? "Per question"
+                : `${activeRoom.timerSeconds} seconds`
+            }
+          />
+          <RoomSetting
+            label="Room status"
+            value={
+              activeRoom.players.length < activeRoom.size ? "Open" : "Full"
+            }
+          />
+        </div>
       </section>
 
       {(actionError || socketError) && (
         <p
           aria-live="polite"
-          className="mt-5 rounded-xl border border-amber-700/60 bg-amber-950/40 px-4 py-3 text-sm text-amber-100"
+          className="arena-feedback--error mt-5 rounded-xl border border-amber-700/60 bg-amber-950/40 px-4 py-3 text-sm text-amber-100"
         >
           {actionError || socketError?.message}
         </p>
       )}
 
-      <div className="mt-8 flex flex-wrap items-center gap-3">
-        {isHost && (
+      <section aria-label="Room controls" className="lobby-controls mt-8">
+        <div className="lobby-control-copy">
+          <p className="arena-micro-label">Match controls / 02</p>
+          {isHost ? (
+            startReason ? (
+              <p role="status">{startReason}</p>
+            ) : (
+              <p>
+                All connected players are in. Start when your challengers are
+                ready.
+              </p>
+            )
+          ) : (
+            <p>The host will start the match when the room is ready.</p>
+          )}
+        </div>
+        <div className="lobby-control-actions">
+          {isHost && (
+            <button
+              className="arena-primary-button rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={Boolean(startReason) || starting}
+              onClick={startRoom}
+              type="button"
+            >
+              {starting ? "Starting..." : "Start match"}
+            </button>
+          )}
           <button
-            className="rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={Boolean(startReason) || starting}
-            onClick={startRoom}
+            className="arena-quiet-button rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 font-semibold text-slate-200 transition hover:border-slate-500"
+            onClick={leaveRoom}
+            aria-busy={leaving}
+            disabled={leaving}
             type="button"
           >
-            {starting ? "Starting..." : "Start"}
+            {leaving ? "Leaving..." : "Leave room"}
           </button>
-        )}
-        {isHost && startReason && (
-          <p className="text-sm text-amber-200" role="status">
-            {startReason}
-          </p>
-        )}
-        <button
-          className="rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 font-semibold text-slate-200 transition hover:border-slate-500"
-          onClick={leaveRoom}
-          disabled={leaving}
-          type="button"
-        >
-          {leaving ? "Leaving..." : "Leave room"}
-        </button>
-      </div>
+        </div>
+      </section>
     </main>
   );
 }
@@ -322,7 +482,7 @@ function CopyButton({
 
 function RoomSetting({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+    <div className="arena-fact rounded-xl border border-slate-800 bg-slate-900 p-4">
       <p className="text-xs uppercase tracking-wider text-slate-500">{label}</p>
       <p className="mt-2 font-semibold text-white">{value}</p>
     </div>

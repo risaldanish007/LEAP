@@ -14,6 +14,7 @@ const profile: Profile = {
   xp: 0,
   level: 1,
   best_wpm: 0,
+  featured_badges: [],
   role: "player",
   created_at: "2026-01-01T00:00:00Z",
 };

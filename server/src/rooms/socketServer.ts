@@ -15,13 +15,19 @@ import {
   type ServerToClientEvents,
   type SocketErrorCode,
   type RoomActionAck,
+  type RoomState,
 } from "@leap/shared";
 import {
   RoomManager,
   RoomManagerError,
   type RoomIdentity,
   type RoomChange,
+  type PendingRoomMembership,
 } from "./RoomManager.js";
+import {
+  RoomSyncRateLimiter,
+  ROOM_SYNC_WINDOW_MS,
+} from "./RoomSyncRateLimiter.js";
 
 interface InterServerEvents {
   "rooms:internal": () => void;
@@ -75,6 +81,22 @@ export interface CreateSocketServerOptions {
   loadProfile: (userId: string) => Promise<SocketProfile | null>;
   idleCleanupIntervalMs?: number | null;
   profileCheckIntervalMs?: number | null;
+  joinSocketToRoom?: (socket: LeapSocket, code: string) => void | Promise<void>;
+  leaveSocketFromRoom?: (
+    socket: LeapSocket,
+    code: string,
+  ) => void | Promise<void>;
+}
+
+class SocketRoomJoinError extends RoomManagerError {
+  constructor(
+    message: string,
+    public readonly cleanupComplete: boolean,
+    public readonly socketsToDisconnect: LeapSocket[] = [],
+  ) {
+    super("SERVER_BUSY", message);
+    this.name = "SocketRoomJoinError";
+  }
 }
 
 export interface SocketServerHandle {
@@ -144,6 +166,30 @@ export function createSocketServer(
           void removeMissingProfiles(io, roomManager, options.loadProfile);
         }, options.profileCheckIntervalMs ?? 60_000);
   profileCheckInterval?.unref?.();
+  const roomSyncRateLimiter = new RoomSyncRateLimiter();
+  const roomSyncRateLimitCleanup = setInterval(
+    () => roomSyncRateLimiter.cleanup(),
+    ROOM_SYNC_WINDOW_MS,
+  );
+  roomSyncRateLimitCleanup.unref?.();
+  const membershipActionTails = new Map<string, Promise<void>>();
+  const serializeMembershipAction = <T>(
+    userId: string,
+    action: () => Promise<T>,
+  ): Promise<T> => {
+    const previous = membershipActionTails.get(userId) ?? Promise.resolve();
+    const operation = previous.then(action, action);
+    const tail = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    membershipActionTails.set(userId, tail);
+    void tail.then(() => {
+      if (membershipActionTails.get(userId) === tail)
+        membershipActionTails.delete(userId);
+    });
+    return operation;
+  };
 
   io.on("connection", (socket) => {
     const identity = getIdentity(socket);
@@ -181,23 +227,23 @@ export function createSocketServer(
         });
         return;
       }
-      runAckAction(acknowledge, async () => {
-        const state = roomManager.create(parsed, identity, socket.id);
-        await joinAllUserSockets(io, roomManager, identity.userId, state.code);
-        const currentState = roomManager.getRoomForUser(identity.userId);
-        if (!currentState || currentState.code !== state.code) {
-          throw new RoomManagerError("ROOM_NOT_FOUND", "Room ended.");
-        }
-        for (const userSocket of getSocketsForUser(
-          io,
-          roomManager,
-          identity.userId,
-        )) {
-          userSocket.data.roomCode = state.code;
-          userSocket.emit(SOCKET_EVENTS.roomState, currentState);
-        }
-        return { code: state.code, snapshot: currentState };
-      });
+      runAckAction(acknowledge, () =>
+        serializeMembershipAction(identity.userId, async () => {
+          const transaction = roomManager.prepareCreate(
+            parsed,
+            identity,
+            socket.id,
+          );
+          return commitAfterSocketJoin(
+            io,
+            roomManager,
+            identity.userId,
+            transaction,
+            options,
+            (snapshot) => ({ code: snapshot.code, snapshot }),
+          );
+        }),
+      );
     });
 
     socket.on(SOCKET_EVENTS.roomJoin, (payload, acknowledge) => {
@@ -218,23 +264,23 @@ export function createSocketServer(
         });
         return;
       }
-      runAckAction(acknowledge, async () => {
-        const state = roomManager.join(parsed.code, identity, socket.id);
-        await joinAllUserSockets(io, roomManager, identity.userId, state.code);
-        const currentState = roomManager.getRoomForUser(identity.userId);
-        if (!currentState || currentState.code !== state.code) {
-          throw new RoomManagerError("ROOM_NOT_FOUND", "Room ended.");
-        }
-        for (const userSocket of getSocketsForUser(
-          io,
-          roomManager,
-          identity.userId,
-        )) {
-          userSocket.data.roomCode = state.code;
-          userSocket.emit(SOCKET_EVENTS.roomState, currentState);
-        }
-        return { snapshot: currentState };
-      });
+      runAckAction(acknowledge, () =>
+        serializeMembershipAction(identity.userId, async () => {
+          const transaction = roomManager.prepareJoin(
+            parsed.code,
+            identity,
+            socket.id,
+          );
+          return commitAfterSocketJoin(
+            io,
+            roomManager,
+            identity.userId,
+            transaction,
+            options,
+            (snapshot) => ({ snapshot }),
+          );
+        }),
+      );
     });
 
     socket.on(SOCKET_EVENTS.roomLeave, (payload, acknowledge) => {
@@ -247,13 +293,15 @@ export function createSocketServer(
         acknowledge,
       );
       if (!parsed) return;
-      runAckAction(acknowledge, async () => {
-        const code = socket.data.roomCode;
-        const snapshot = roomManager.leave(identity.userId, socket.id);
-        if (code)
-          await leaveUserSockets(io, roomManager, identity.userId, code);
-        return { snapshot };
-      });
+      runAckAction(acknowledge, () =>
+        serializeMembershipAction(identity.userId, async () => {
+          const code = socket.data.roomCode;
+          const snapshot = roomManager.leave(identity.userId, socket.id);
+          if (code)
+            await leaveUserSockets(io, roomManager, identity.userId, code);
+          return { snapshot };
+        }),
+      );
     });
 
     socket.on(SOCKET_EVENTS.roomKick, (payload, acknowledge) => {
@@ -332,18 +380,22 @@ export function createSocketServer(
     });
 
     socket.on(SOCKET_EVENTS.roomSync, (acknowledge) => {
-      try {
-        acknowledge?.({
-          ok: true,
-          snapshot: roomManager.getRoomForUser(identity.userId),
-        });
-      } catch {
-        acknowledge?.({
-          ok: false,
-          code: "SERVER_BUSY",
-          message: "Could not sync room state.",
-        });
+      if (!roomSyncRateLimiter.take(identity.userId)) {
+        const failure = {
+          ok: false as const,
+          code: "RATE_LIMITED" as const,
+          message:
+            "Room state is being requested too often. Please wait before syncing again.",
+        };
+        if (acknowledge) acknowledge(failure);
+        else socket.emit(SOCKET_EVENTS.error, failure);
+        return;
       }
+      runAckAction(acknowledge, () =>
+        serializeMembershipAction(identity.userId, async () => ({
+          snapshot: roomManager.getRoomForUser(identity.userId),
+        })),
+      );
     });
 
     socket.on("disconnect", () => {
@@ -356,6 +408,7 @@ export function createSocketServer(
     io,
     close: async () => {
       if (profileCheckInterval) clearInterval(profileCheckInterval);
+      clearInterval(roomSyncRateLimitCleanup);
       stopListening();
       stopGameListening();
       await new Promise<void>((resolve) => io.close(() => resolve()));
@@ -477,17 +530,152 @@ function getSocketsForUser(
     .filter((socket): socket is LeapSocket => Boolean(socket));
 }
 
+async function commitAfterSocketJoin<T extends Record<string, unknown>>(
+  io: LeapServer,
+  roomManager: RoomManager,
+  userId: string,
+  transaction: PendingRoomMembership,
+  options: CreateSocketServerOptions,
+  result: (snapshot: RoomState) => T,
+): Promise<T> {
+  let newlyJoinedSocketIds: string[] = [];
+  try {
+    newlyJoinedSocketIds = await joinAllUserSockets(
+      io,
+      roomManager,
+      userId,
+      transaction.code,
+      options,
+    );
+    const snapshot = transaction.commit();
+    for (const socket of getSocketsForUser(io, roomManager, userId))
+      socket.data.roomCode = transaction.code;
+    return result(snapshot);
+  } catch (error) {
+    let socketCleanupComplete =
+      !(error instanceof SocketRoomJoinError) || error.cleanupComplete;
+    if (newlyJoinedSocketIds.length > 0) {
+      socketCleanupComplete = await leaveSocketIds(
+        io,
+        newlyJoinedSocketIds,
+        transaction.code,
+        options,
+      );
+      for (const socketId of newlyJoinedSocketIds) {
+        const socket = io.sockets.sockets.get(socketId);
+        if (socket && !socket.rooms.has(transaction.code))
+          socket.data.roomCode = undefined;
+      }
+    }
+
+    let managerCleanupComplete = false;
+    try {
+      managerCleanupComplete = transaction.rollback();
+    } catch {
+      managerCleanupComplete = false;
+    }
+    if (!socketCleanupComplete || !managerCleanupComplete) {
+      if (!socketCleanupComplete) {
+        const socketsToDisconnect =
+          error instanceof SocketRoomJoinError
+            ? error.socketsToDisconnect
+            : newlyJoinedSocketIds
+                .map((socketId) => io.sockets.sockets.get(socketId))
+                .filter((socket): socket is LeapSocket =>
+                  Boolean(socket?.rooms.has(transaction.code)),
+                );
+        const managerNote = managerCleanupComplete
+          ? ""
+          : " RoomManager rollback could not be confirmed.";
+        throw new SocketRoomJoinError(
+          `Socket cleanup failed. The affected connection will be closed; reconnect before retrying.${managerNote}`,
+          false,
+          socketsToDisconnect,
+        );
+      }
+      const message =
+        "Socket.IO cleanup completed, but RoomManager rollback could not be confirmed. Reconnect before retrying.";
+      throw new RoomManagerError("SERVER_BUSY", message);
+    }
+    throw error;
+  }
+}
+
 async function joinAllUserSockets(
   io: LeapServer,
   roomManager: RoomManager,
   userId: string,
   code: string,
-): Promise<void> {
-  await Promise.all(
-    getSocketsForUser(io, roomManager, userId).map((socket) =>
-      socket.join(code),
+  options: CreateSocketServerOptions,
+): Promise<string[]> {
+  const newlyAttemptedSocketIds = new Set<string>();
+  const newlyJoinedSocketIds = new Set<string>();
+  for (;;) {
+    const sockets = getSocketsForUser(io, roomManager, userId).filter(
+      (socket) => !socket.rooms.has(code),
+    );
+    if (sockets.length === 0) return [...newlyJoinedSocketIds];
+
+    for (const socket of sockets) newlyAttemptedSocketIds.add(socket.id);
+    const outcomes = await Promise.allSettled(
+      sockets.map((socket) =>
+        Promise.resolve().then(() =>
+          options.joinSocketToRoom
+            ? options.joinSocketToRoom(socket, code)
+            : socket.join(code),
+        ),
+      ),
+    );
+    const failed = outcomes.some((outcome, index) => {
+      if (outcome.status === "rejected") return true;
+      const socket = sockets[index];
+      if (!socket.rooms.has(code)) return true;
+      newlyJoinedSocketIds.add(socket.id);
+      return false;
+    });
+    if (failed) {
+      const cleanupComplete = await leaveSocketIds(
+        io,
+        [...newlyAttemptedSocketIds],
+        code,
+        options,
+      );
+      throw new SocketRoomJoinError(
+        cleanupComplete
+          ? "Could not connect all of your tabs to the room. Please try again."
+          : "Socket cleanup failed. The affected connection will be closed; reconnect before retrying.",
+        cleanupComplete,
+        cleanupComplete
+          ? []
+          : [...newlyAttemptedSocketIds]
+              .map((socketId) => io.sockets.sockets.get(socketId))
+              .filter((socket): socket is LeapSocket =>
+                Boolean(socket?.rooms.has(code)),
+              ),
+      );
+    }
+  }
+}
+
+async function leaveSocketIds(
+  io: LeapServer,
+  socketIds: string[],
+  code: string,
+  options: CreateSocketServerOptions,
+): Promise<boolean> {
+  const sockets = socketIds
+    .map((socketId) => io.sockets.sockets.get(socketId))
+    .filter((socket): socket is LeapSocket => Boolean(socket));
+  await Promise.allSettled(
+    sockets.map((socket) =>
+      Promise.resolve().then(() =>
+        options.leaveSocketFromRoom
+          ? options.leaveSocketFromRoom(socket, code)
+          : socket.leave(code),
+      ),
     ),
   );
+  return sockets.every((socket) => !socket.rooms.has(code));
 }
 
 async function leaveUserSockets(
@@ -583,7 +771,13 @@ function runAckAction<T extends Record<string, unknown>>(
   try {
     void Promise.resolve(action())
       .then((result) => acknowledge?.({ ok: true, ...result }))
-      .catch((error: unknown) => acknowledge?.(toAckFailure(error)));
+      .catch((error: unknown) => {
+        acknowledge?.(toAckFailure(error));
+        if (error instanceof SocketRoomJoinError) {
+          for (const socket of error.socketsToDisconnect)
+            socket.disconnect(true);
+        }
+      });
   } catch (error) {
     acknowledge?.(toAckFailure(error));
   }

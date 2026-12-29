@@ -18,25 +18,40 @@ export function LeaderBar({
   connected,
 }: LeaderBarProps) {
   return (
-    <div>
-      <div className="mb-1 flex justify-between text-sm">
+    <div className={`arena-leader-row ${isMe ? "arena-leader-row--self" : ""}`}>
+      <div className="arena-leader-heading">
         <span
-          className={isMe ? "font-semibold text-cyan-200" : "text-slate-200"}
+          aria-hidden="true"
+          className="arena-player-avatar arena-player-avatar--small"
         >
-          {username}
-          {isMe ? " (you)" : ""}
-          {isLeader ? " - leading" : ""}
-          {!connected ? " - reconnecting" : ""}
+          {username.slice(0, 1).toUpperCase()}
         </span>
-        <span className="text-slate-400">{wpm} WPM</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+            <span
+              className={`truncate ${isMe ? "font-semibold text-white" : "text-slate-200"}`}
+            >
+              {username}
+              {isMe ? " (you)" : ""}
+            </span>
+            {isLeader && <span className="arena-player-tag">Leading</span>}
+            {!connected && (
+              <span className="arena-player-tag">Reconnecting</span>
+            )}
+          </div>
+          <span className="arena-leader-stat">{correctChars} characters</span>
+        </div>
+        <span className="arena-wpm-value">
+          {wpm}
+          <small>WPM</small>
+        </span>
       </div>
-      <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+      <div className="arena-progress-track h-2 overflow-hidden rounded-full bg-slate-800">
         <div
-          className={`h-full rounded-full transition-[width] duration-150 ${isLeader ? "bg-cyan-300" : "bg-indigo-400"}`}
+          className={`arena-progress-fill h-full rounded-full transition-[width] duration-150 ${isLeader ? "is-leading bg-cyan-300" : "bg-indigo-400"}`}
           style={{ width: `${relativePercent}%` }}
         />
       </div>
-      <span className="sr-only">{correctChars} correct characters</span>
     </div>
   );
 }

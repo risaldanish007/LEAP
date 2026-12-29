@@ -1,9 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { roomJoinSchema, SOCKET_EVENTS } from "@leap/shared";
+import { useAuth } from "../auth/AuthContext.js";
 import { useSocket } from "../socket/SocketProvider.js";
+import { runRoomAction } from "../socket/roomActions.js";
+import "./JoinRoomPage.css";
 
 export function JoinRoomPage() {
+  const { session } = useAuth();
   const {
     socket,
     room,
@@ -13,6 +17,7 @@ export function JoinRoomPage() {
     clearSocketError,
     requestRoomNavigation,
     acceptRoomSnapshot,
+    acceptJoinedRoomSnapshot,
   } = useSocket();
   const [code, setCode] = useState("");
   const [joining, setJoining] = useState(false);
@@ -25,6 +30,13 @@ export function JoinRoomPage() {
       setFormError("Connection lost. Please try joining the room again.");
     }
   }, [connected, joining]);
+
+  useEffect(() => {
+    const parsed = roomJoinSchema.safeParse({ code });
+    if (parsed.success && room?.code === parsed.data.code) {
+      requestRoomNavigation(room.code);
+    }
+  }, [code, room, requestRoomNavigation]);
 
   function joinRoom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,91 +58,159 @@ export function JoinRoomPage() {
     setFormError("");
     setFormErrorCode(null);
     setJoining(true);
-    socket.emit(
-      SOCKET_EVENTS.roomJoin,
-      { code: parsed.data.code },
-      (result) => {
-        setJoining(false);
-        if (!result.ok) {
-          setFormError(result.message);
-          setFormErrorCode(result.code);
-          return;
-        }
-        acceptRoomSnapshot(result.snapshot);
-        requestRoomNavigation(result.snapshot.code);
+    void runRoomAction(
+      socket,
+      (timeoutMs) =>
+        socket
+          .timeout(timeoutMs)
+          .emitWithAck(SOCKET_EVENTS.roomJoin, { code: parsed.data.code }),
+      (timeoutMs) =>
+        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
+      {
+        type: "join",
+        userId: session?.user.id ?? "",
+        code: parsed.data.code,
       },
-    );
+    ).then((outcome) => {
+      setJoining(false);
+      if (outcome.kind === "unknown") {
+        if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
+        setFormError(outcome.message);
+        return;
+      }
+      if (outcome.kind === "recovered") {
+        acceptJoinedRoomSnapshot(outcome.snapshot);
+        requestRoomNavigation(outcome.snapshot.code);
+        return;
+      }
+      if (!outcome.result.ok) {
+        setFormError(outcome.result.message);
+        setFormErrorCode(outcome.result.code);
+        return;
+      }
+      acceptJoinedRoomSnapshot(outcome.result.snapshot);
+      requestRoomNavigation(outcome.result.snapshot.code);
+    });
   }
 
   const errorMessage = formError || socketError?.message || connectionError;
 
   return (
-    <main className="mx-auto min-h-screen max-w-xl px-5 pb-12 pt-28 sm:px-10">
-      <Link
-        className="text-sm font-medium text-cyan-300 hover:text-cyan-200"
-        to="/"
-      >
-        Back home
-      </Link>
-      <p className="mt-8 text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
-        Join a room
-      </p>
-      <h1 className="mt-3 text-3xl font-bold text-white">Enter invite code</h1>
-      <p className="mt-2 text-slate-400">
-        Ask the host for their 6-character code.
-      </p>
-      <form className="mt-8" onSubmit={joinRoom}>
-        <label
-          className="block text-sm font-medium text-slate-300"
-          htmlFor="room-code"
-        >
-          Room code
-        </label>
-        <input
-          autoComplete="off"
-          className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-900 px-4 py-4 text-center font-mono text-2xl font-bold uppercase tracking-[0.35em] text-white outline-none focus:border-cyan-300"
-          id="room-code"
-          maxLength={6}
-          onChange={(event) => {
-            setCode(event.target.value.toUpperCase());
-            setFormError("");
-          }}
-          placeholder="ABC234"
-          required
-          value={code}
-        />
-        {errorMessage && (
-          <p className="mt-4 rounded-xl border border-rose-900 bg-rose-950/70 px-4 py-3 text-sm text-rose-200">
-            {errorMessage}
-          </p>
-        )}
-        {formErrorCode === "ALREADY_IN_ROOM" && room && (
-          <Link
-            className="mt-4 inline-block font-semibold text-cyan-300 hover:text-cyan-200"
-            to={`/room/${room.code}`}
-          >
-            Open your current room ({room.code})
+    <main className="arena-page room-join-page">
+      <div className="room-join-layout">
+        <section aria-labelledby="room-join-title" className="room-join-main">
+          <Link className="room-join-back" to="/">
+            <span aria-hidden="true">←</span>
+            Back to Arena
           </Link>
-        )}
-        {socketError &&
-          ["ROOM_NOT_FOUND", "ROOM_FULL", "ROOM_STARTED", "BANNED"].includes(
-            socketError.code,
-          ) && (
-            <Link
-              className="mt-4 inline-block font-semibold text-cyan-300 hover:text-cyan-200"
-              to="/"
+
+          <div className="room-join-intro">
+            <p className="arena-eyebrow room-join-eyebrow">
+              <span aria-hidden="true" className="arena-status-led" />
+              Multiplayer access
+            </p>
+            <h1 id="room-join-title">Enter the Arena.</h1>
+            <p>Join a room and challenge your friends.</p>
+          </div>
+
+          <form className="room-join-form arena-panel" onSubmit={joinRoom}>
+            <div className="room-join-form-heading">
+              <div>
+                <p className="arena-micro-label">Room coordinates</p>
+                <h2>Enter your invite code</h2>
+              </div>
+              <span aria-hidden="true" className="room-join-step">
+                01
+              </span>
+            </div>
+
+            <label htmlFor="room-code">Room code</label>
+            <div className="room-join-input-wrap">
+              <input
+                aria-describedby={
+                  errorMessage
+                    ? "room-code-help room-code-error"
+                    : "room-code-help"
+                }
+                aria-invalid={Boolean(errorMessage)}
+                autoCapitalize="characters"
+                autoComplete="off"
+                autoCorrect="off"
+                className="room-join-input"
+                id="room-code"
+                inputMode="text"
+                onChange={(event) => {
+                  setCode(
+                    event.target.value
+                      .replace(/\s/g, "")
+                      .toUpperCase()
+                      .slice(0, 6),
+                  );
+                  setFormError("");
+                }}
+                placeholder="ABC234"
+                required
+                spellCheck={false}
+                value={code}
+              />
+              <span aria-hidden="true" className="room-join-input-count">
+                {code.length}/6
+              </span>
+            </div>
+            <p className="room-join-help" id="room-code-help">
+              Use the six-character code shared by your host.
+            </p>
+
+            {errorMessage && (
+              <p className="room-join-error" id="room-code-error" role="alert">
+                <span aria-hidden="true" className="room-join-error-mark">
+                  !
+                </span>
+                {errorMessage}
+              </p>
+            )}
+            {formErrorCode === "ALREADY_IN_ROOM" && room && (
+              <Link
+                className="room-join-context-link"
+                to={`/room/${room.code}`}
+              >
+                Open your current room <span aria-hidden="true">↗</span>
+              </Link>
+            )}
+            {socketError &&
+              [
+                "ROOM_NOT_FOUND",
+                "ROOM_FULL",
+                "ROOM_STARTED",
+                "BANNED",
+              ].includes(socketError.code) && (
+                <Link className="room-join-context-link" to="/">
+                  Back to Arena <span aria-hidden="true">↗</span>
+                </Link>
+              )}
+
+            <button
+              className="room-join-submit"
+              disabled={!connected || joining}
+              type="submit"
             >
-              Back home
-            </Link>
-          )}
-        <button
-          className="mt-5 w-full rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-50"
-          disabled={!connected || joining}
-          type="submit"
-        >
-          {joining ? "Joining..." : "Join room"}
-        </button>
-      </form>
+              <span>{joining ? "Joining arena..." : "Join Room"}</span>
+              {joining ? (
+                <span aria-hidden="true" className="room-join-spinner" />
+              ) : (
+                <span aria-hidden="true" className="room-join-arrow">
+                  →
+                </span>
+              )}
+            </button>
+            {!connected && !connectionError && (
+              <p aria-live="polite" className="room-join-connection">
+                Connecting to the arena...
+              </p>
+            )}
+          </form>
+        </section>
+      </div>
     </main>
   );
 }

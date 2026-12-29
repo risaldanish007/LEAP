@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { Eye, EyeOff } from "lucide-react";
 import { normalizeEmail } from "@leap/shared";
 import {
   authErrorLogDetails,
@@ -8,6 +9,7 @@ import {
 } from "../auth/authMessages.js";
 import { supabase } from "../lib/supabase.js";
 import { useAuth } from "../auth/AuthContext.js";
+import { AuthShell } from "../components/AuthShell.js";
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -65,75 +67,65 @@ export function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 text-slate-100">
-      <section className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl shadow-black/30">
-        <Link
-          className="text-sm font-black tracking-[0.25em] text-cyan-300"
-          to="/"
-        >
-          LEAP
-        </Link>
-        <h1 className="mt-6 text-3xl font-bold">Welcome back</h1>
-        <p className="mt-2 text-sm text-slate-400">
-          Sign in to continue to your player profile.
-        </p>
-        <form
-          className="mt-7 space-y-4"
-          onSubmit={(event) => void submit(event)}
-        >
-          <label className="block text-sm font-medium text-slate-300">
-            Email
+    <AuthShell>
+      <header className="auth-heading-group">
+        <h1 className="auth-heading">WELCOME BACK</h1>
+        <p className="auth-description">Enter the arena again.</p>
+      </header>
+      <form className="auth-form" onSubmit={(event) => void submit(event)}>
+        <label className="auth-field">
+          <span>Email address</span>
+          <input
+            className="auth-input"
+            autoComplete="email"
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="you@example.com"
+            required
+            type="email"
+            value={email}
+          />
+        </label>
+        <label className="auth-field">
+          <span>Password</span>
+          <span className="auth-password-wrap">
             <input
-              autoComplete="email"
-              className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"
-              onChange={(event) => setEmail(event.target.value)}
-              required
-              type="email"
-              value={email}
-            />
-          </label>
-          <label className="block text-sm font-medium text-slate-300">
-            Password
-            <input
+              className="auth-input auth-password-input"
               autoComplete="current-password"
-              className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"
               onChange={(event) => setPassword(event.target.value)}
               required
               type={showPassword ? "text" : "password"}
               value={password}
             />
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-400">
-            <input
-              checked={showPassword}
-              onChange={(event) => setShowPassword(event.target.checked)}
-              type="checkbox"
-            />
-            Show password
-          </label>
-          {message && (
-            <p
-              aria-live="polite"
-              className="rounded-lg bg-slate-800 px-3 py-2 text-sm text-amber-200"
+            <button
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              className="auth-password-toggle"
+              onClick={() => setShowPassword((current) => !current)}
+              type="button"
             >
-              {message}
-            </p>
-          )}
-          <button
-            className="w-full rounded-lg bg-cyan-400 px-4 py-3 font-bold text-slate-950 disabled:opacity-60"
-            disabled={busy}
-            type="submit"
-          >
-            {busy ? "Please wait..." : "Sign in"}
-          </button>
-        </form>
-        <p className="mt-6 text-center text-sm text-slate-400">
-          New to LEAP?{" "}
-          <Link className="text-cyan-300" to="/register">
-            Create account
-          </Link>
-        </p>
-      </section>
-    </main>
+              {showPassword ? (
+                <EyeOff aria-hidden="true" />
+              ) : (
+                <Eye aria-hidden="true" />
+              )}
+            </button>
+          </span>
+        </label>
+        {message && (
+          <p aria-live="polite" className="auth-message">
+            {message}
+          </p>
+        )}
+        <button className="auth-submit" disabled={busy} type="submit">
+          {busy ? "Please wait..." : "SIGN IN"}
+        </button>
+      </form>
+      <p className="auth-switch">
+        New to LEAP?{" "}
+        <Link className="auth-link" to="/register">
+          Create account
+        </Link>
+      </p>
+    </AuthShell>
   );
 }

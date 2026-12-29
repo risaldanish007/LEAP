@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
+import { House } from "lucide-react";
+import { Link, useParams } from "react-router-dom";
 import {
+  BADGES,
   DOMAIN_CHANGE_COOLDOWN_DAYS,
   DOMAINS,
   type DomainId,
   type Profile,
   titleForLevel,
 } from "@leap/shared";
-import { useAuth } from "../auth/AuthContext.js";
 import { DomainPicker } from "../components/DomainPicker.js";
-import { apiRequest } from "../lib/api.js";
 import { XpProgress } from "../components/XpProgress.js";
-import { BADGES, AWARDABLE_BADGE_MODES } from "@leap/shared";
+import { useAuth } from "../auth/AuthContext.js";
+import { apiRequest } from "../lib/api.js";
 
 type BadgeResponse = {
   earned: { badgeId: string; earnedAt: string }[];
@@ -19,6 +21,11 @@ type BadgeResponse = {
     winsByMode: { "type-battle": number; "cs-quiz": number };
   };
 };
+
+type PublicProfile = Pick<
+  Profile,
+  "username" | "domain" | "level" | "best_wpm" | "featured_badges"
+>;
 
 function dateLabel(date: string): string {
   return new Date(date).toLocaleDateString(undefined, {
@@ -29,34 +36,165 @@ function dateLabel(date: string): string {
 }
 
 export function ProfilePage() {
+  const { username } = useParams<{ username?: string }>();
   const { profile, session, setProfile } = useAuth();
-  const [domain, setDomain] = useState<DomainId | null>(
-    profile?.domain ?? null,
+  const isOwner = Boolean(
+    profile &&
+    (!username || profile.username.toLowerCase() === username.toLowerCase()),
   );
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [publicProfile, setPublicProfile] = useState<PublicProfile | null>(
+    null,
+  );
+  const [publicLoading, setPublicLoading] = useState(Boolean(username));
+  const [publicError, setPublicError] = useState("");
   const [badgeData, setBadgeData] = useState<BadgeResponse | null>(null);
-  useEffect(() => {
-    void apiRequest<BadgeResponse>("/badges/me", session?.access_token ?? "")
-      .then(setBadgeData)
-      .catch((error: unknown) =>
-        console.error("Could not load badges.", error),
-      );
-  }, [session?.access_token]);
-  if (!profile || !session) return null;
-  const activeProfile = profile;
-  const activeSession = session;
+  const [badgeLoading, setBadgeLoading] = useState(true);
+  const [badgeLoadError, setBadgeLoadError] = useState("");
+  const [badgeRefresh, setBadgeRefresh] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [changingDomain, setChangingDomain] = useState(false);
+  const [badgeSlot, setBadgeSlot] = useState<number | null>(null);
+  const [domain, setDomain] = useState<DomainId>(
+    profile?.domain ?? DOMAINS[0].id,
+  );
+  const [domainMessage, setDomainMessage] = useState("");
+  const [badgeMessage, setBadgeMessage] = useState("");
+  const [domainBusy, setDomainBusy] = useState(false);
+  const [badgesBusy, setBadgesBusy] = useState(false);
 
-  const nextAllowedAt = activeProfile.domain_changed_at
-    ? new Date(
-        new Date(activeProfile.domain_changed_at).getTime() +
-          DOMAIN_CHANGE_COOLDOWN_DAYS * 86_400_000,
-      )
-    : null;
+  useEffect(() => {
+    if (
+      !username ||
+      !profile ||
+      username.toLowerCase() === profile.username.toLowerCase()
+    ) {
+      setPublicProfile(null);
+      setPublicLoading(false);
+      setPublicError("");
+      return;
+    }
+    if (!session) return;
+
+    let active = true;
+    setPublicLoading(true);
+    setPublicError("");
+    void apiRequest<PublicProfile>(
+      `/profile/public/${encodeURIComponent(username)}`,
+      session.access_token,
+    )
+      .then((result) => {
+        if (active) setPublicProfile(result);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setPublicProfile(null);
+          setPublicError(
+            error instanceof Error
+              ? error.message
+              : "Could not load this profile.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setPublicLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [username, profile, session]);
+
+  useEffect(() => {
+    if (!isOwner || !session) {
+      setBadgeData(null);
+      setBadgeLoading(false);
+      return;
+    }
+    let active = true;
+    setBadgeLoading(true);
+    setBadgeLoadError("");
+    void apiRequest<BadgeResponse>("/badges/me", session.access_token)
+      .then((result) => {
+        if (active) setBadgeData(result);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setBadgeLoadError(
+            error instanceof Error ? error.message : "Could not load badges.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setBadgeLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [badgeRefresh, isOwner, session]);
+
+  const targetProfile = isOwner ? profile : publicProfile;
+  const selectedDomain = targetProfile
+    ? DOMAINS.find((item) => item.id === targetProfile.domain)
+    : undefined;
+  const featuredIds = targetProfile?.featured_badges ?? [];
+  const earnedIds = new Set(
+    badgeData?.earned.map((item) => item.badgeId) ?? [],
+  );
+  const earnedBadges = BADGES.filter((badge) => earnedIds.has(badge.id));
+
+  useEffect(() => {
+    if (!targetProfile) return;
+    setDomain(targetProfile.domain);
+  }, [targetProfile]);
+
+  useEffect(() => {
+    if (!editing && badgeSlot === null) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setEditing(false);
+        setBadgeSlot(null);
+      }
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [editing, badgeSlot]);
+
+  if (!profile || !session) return null;
+  const activeSession = session;
+  if (publicLoading)
+    return (
+      <main className="profile-page mx-auto min-h-screen max-w-4xl px-5 pb-12 pt-28 sm:px-10">
+        <p className="profile-eyebrow">Player identity</p>
+        <p aria-live="polite" className="mt-8 text-sm text-slate-400">
+          Loading player profile...
+        </p>
+      </main>
+    );
+  if (publicError || !targetProfile)
+    return (
+      <main className="profile-page mx-auto flex min-h-screen max-w-4xl flex-col items-start justify-center px-5 pb-12 pt-24 sm:px-10">
+        <p className="profile-eyebrow">Player identity</p>
+        <h1 className="mt-4 text-3xl font-bold text-white">
+          Profile unavailable
+        </h1>
+        <p className="mt-2 text-slate-400">
+          {publicError || "This player profile could not be found."}
+        </p>
+      </main>
+    );
+
+  const nextAllowedAt =
+    isOwner && profile?.domain_changed_at
+      ? new Date(
+          new Date(profile.domain_changed_at).getTime() +
+            DOMAIN_CHANGE_COOLDOWN_DAYS * 86_400_000,
+        )
+      : null;
+
   async function saveDomain() {
-    if (!domain || domain === activeProfile.domain) return;
-    setBusy(true);
-    setMessage("");
+    if (!isOwner || !profile || !domain || domain === profile.domain) return;
+    setDomainBusy(true);
+    setDomainMessage("");
     try {
       const result = await apiRequest<{
         profile: Profile;
@@ -67,144 +205,406 @@ export function ProfilePage() {
       });
       setProfile(result.profile);
       setDomain(result.profile.domain);
-      setMessage(
+      setChangingDomain(false);
+      setDomainMessage(
         `Domain updated. You can change it again on ${dateLabel(result.nextAllowedAt)}.`,
       );
     } catch (cause) {
-      setMessage(
+      setDomainMessage(
         cause instanceof Error
           ? cause.message
           : "Could not update your domain.",
       );
     } finally {
-      setBusy(false);
+      setDomainBusy(false);
     }
   }
 
-  const selectedDomain = DOMAINS.find(
-    (item) => item.id === activeProfile.domain,
-  );
+  async function saveFeaturedBadge(slot: number, badgeId: string) {
+    if (!isOwner || !profile) return;
+    const next = Array.from({ length: 3 }, (_, index) =>
+      index === slot ? badgeId : (profile.featured_badges[index] ?? ""),
+    );
+    if (next.some((id, index) => index !== slot && id === badgeId)) {
+      setBadgeMessage("That badge is already featured in another slot.");
+      return;
+    }
+    setBadgesBusy(true);
+    setBadgeMessage("");
+    try {
+      const result = await apiRequest<{ featuredBadges: string[] }>(
+        "/profile/featured-badges",
+        activeSession.access_token,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ badgeIds: next }),
+        },
+      );
+      setProfile({ ...profile, featured_badges: result.featuredBadges });
+      setBadgeSlot(null);
+    } catch (cause) {
+      setBadgeMessage(
+        cause instanceof Error
+          ? cause.message
+          : "Could not save featured badges.",
+      );
+    } finally {
+      setBadgesBusy(false);
+    }
+  }
 
   return (
-    <section className="mx-auto max-w-3xl px-5 pb-12 pt-28 sm:px-10">
-      <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
-        Your profile
-      </p>
-      <h1 className="mt-3 text-3xl font-bold text-white">
-        {activeProfile.username}
-      </h1>
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Info label="Title" value={titleForLevel(activeProfile.level)} />
-        <Info
-          label="Domain"
-          value={selectedDomain?.name ?? activeProfile.domain}
-        />
-        <Info label="Level" value={String(activeProfile.level)} />
-        <Info label="XP" value={activeProfile.xp.toLocaleString()} />
-      </div>
-      <XpProgress xp={activeProfile.xp} level={activeProfile.level} />
-      <section className="mt-10 border-t border-slate-800 pt-8">
-        <h2 className="text-xl font-bold text-white">Badges</h2>
-        <p className="mt-1 text-sm text-slate-400">
-          {badgeData?.earned.length ?? 0} / 36 earned
-        </p>
-        {["type-battle", "cs-quiz", "math-duel", "code-battle"].map((mode) => {
-          const group = BADGES.filter((badge) => badge.mode === mode);
-          return (
-            <div className="mt-5" key={mode}>
-              <h3 className="mb-3 font-semibold text-cyan-200">
-                {mode === "type-battle"
-                  ? "Type Battle"
-                  : mode === "cs-quiz"
-                    ? "CS Quiz"
-                    : mode === "math-duel"
-                      ? "Math Duel"
-                      : "Code Battle"}
-              </h3>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {group.map((badge) => {
-                  const earned = badgeData?.earned.find(
-                    (item) => item.badgeId === badge.id,
-                  );
-                  const count =
-                    badge.requirementType === "best_wpm"
-                      ? (badgeData?.stats.bestWpm ?? 0)
-                      : badge.mode === "type-battle" || badge.mode === "cs-quiz"
-                        ? (badgeData?.stats.winsByMode[badge.mode] ?? 0)
-                        : 0;
-                  const soon = !AWARDABLE_BADGE_MODES.includes(
-                    badge.mode as "type-battle" | "cs-quiz",
-                  );
-                  return (
-                    <article
-                      className={`flex items-center gap-3 rounded-xl border border-slate-700 bg-slate-900/70 p-3 ${earned ? "" : "opacity-60 grayscale"}`}
-                      key={badge.id}
-                    >
+    <main className="profile-page mx-auto max-w-4xl px-5 pb-16 pt-28 sm:px-10">
+      <Link className="profile-home-link mb-5" to="/">
+        <House aria-hidden="true" size={16} strokeWidth={1.8} />
+        Home
+      </Link>
+      <header className="profile-identity">
+        <div aria-hidden="true" className="profile-avatar">
+          {targetProfile.username.slice(0, 1).toUpperCase()}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="profile-eyebrow">Player identity</p>
+          <h1 className="profile-username mt-2 truncate">
+            {targetProfile.username}
+          </h1>
+          <p className="profile-domain mt-2">
+            {selectedDomain?.name ?? targetProfile.domain}
+          </p>
+        </div>
+        {isOwner && (
+          <button
+            className="profile-edit-button"
+            onClick={() => {
+              setDomain(profile.domain);
+              setChangingDomain(false);
+              setDomainMessage("");
+              setBadgeMessage("");
+              setEditing(true);
+            }}
+            type="button"
+          >
+            Edit profile
+          </button>
+        )}
+      </header>
+
+      <section
+        aria-label="Player statistics"
+        className={
+          isOwner
+            ? "profile-stats mt-8"
+            : "profile-stats profile-stats-public mt-8"
+        }
+      >
+        <ProfileStat label="Title" value={titleForLevel(targetProfile.level)} />
+        <ProfileStat label="Level" value={String(targetProfile.level)} />
+        {isOwner && profile && (
+          <ProfileStat label="Total XP" value={profile.xp.toLocaleString()} />
+        )}
+        <ProfileStat label="Best WPM" value={String(targetProfile.best_wpm)} />
+      </section>
+
+      {isOwner && profile && (
+        <XpProgress xp={profile.xp} level={profile.level} />
+      )}
+
+      <section
+        aria-labelledby="featured-badges-heading"
+        className="profile-featured mt-12"
+      >
+        <div className="profile-section-heading">
+          <div>
+            <p className="profile-eyebrow">Player showcase</p>
+            <h2
+              className="mt-2 text-xl font-bold text-white"
+              id="featured-badges-heading"
+            >
+              Featured badges
+            </h2>
+          </div>
+          {isOwner && badgeData && (
+            <p className="text-xs text-slate-500">
+              {earnedBadges.length} unlocked
+            </p>
+          )}
+        </div>
+        <div className="featured-badge-grid mt-5">
+          {Array.from({ length: 3 }, (_, slot) => {
+            const id = featuredIds[slot];
+            const badge = id
+              ? BADGES.find((item) => item.id === id)
+              : undefined;
+            return (
+              <button
+                aria-label={
+                  isOwner
+                    ? `Edit featured badge slot ${slot + 1}${badge ? `, ${badge.name}` : ", empty"}`
+                    : (badge?.name ?? `Badge slot ${slot + 1}`)
+                }
+                className={`featured-badge-slot${isOwner ? " featured-badge-slot--editable" : ""}`}
+                disabled={!isOwner}
+                key={`featured-${slot}`}
+                onClick={() => {
+                  if (isOwner) setBadgeSlot(slot);
+                }}
+                type="button"
+              >
+                {badge ? (
+                  <>
+                    <div className="featured-badge-art">
                       <img
                         src={`/LEAP_ASSETS/badges/${badge.id}.png`}
                         alt={`${badge.name} badge`}
-                        width="72"
-                        height="72"
+                        width="144"
+                        height="144"
                         loading="lazy"
-                        className="h-[72px] w-[72px] shrink-0 object-contain"
                       />
-                      <div>
-                        <p className="font-semibold text-white">{badge.name}</p>
-                        {soon ? (
-                          <p className="text-sm text-cyan-200">Coming soon</p>
-                        ) : earned ? (
-                          <p className="text-sm text-emerald-200">
-                            Earned {dateLabel(earned.earnedAt)}
-                          </p>
-                        ) : (
-                          <p className="text-sm text-slate-300">
-                            {badge.requirementText} -{" "}
-                            {badge.requirementType === "best_wpm"
-                              ? `best ${count} / ${badge.threshold} WPM`
-                              : `${count} / ${badge.threshold} wins`}
-                          </p>
-                        )}
-                      </div>
-                    </article>
+                    </div>
+                    <p className="featured-badge-name">{badge.name}</p>
+                  </>
+                ) : (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="featured-badge-art featured-badge-art--empty"
+                    >
+                      <span>{String(slot + 1).padStart(2, "0")}</span>
+                    </div>
+                    <p className="featured-badge-name featured-badge-name--empty">
+                      Badge slot
+                    </p>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {editing && isOwner && (
+        <div
+          className="profile-editor-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setEditing(false);
+          }}
+        >
+          <section
+            aria-labelledby="profile-editor-title"
+            aria-modal="true"
+            className="profile-editor"
+            role="dialog"
+          >
+            <div className="profile-editor-header">
+              <div>
+                <p className="profile-eyebrow">Player identity</p>
+                <h2
+                  className="mt-2 text-xl font-bold text-white"
+                  id="profile-editor-title"
+                >
+                  Edit profile
+                </h2>
+              </div>
+              <button
+                aria-label="Close profile editor"
+                className="profile-editor-close"
+                onClick={() => setEditing(false)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+
+            <section className="profile-editor-section">
+              <div className="profile-section-heading">
+                <div>
+                  <h3 className="font-semibold text-white">Selected domain</h3>
+                  <p className="mt-1 text-sm text-slate-400">
+                    {nextAllowedAt
+                      ? `Next change available ${dateLabel(nextAllowedAt.toISOString())}.`
+                      : "Your first domain change is free."}
+                  </p>
+                </div>
+                {!changingDomain ? (
+                  <button
+                    className="profile-save-button"
+                    onClick={() => setChangingDomain(true)}
+                    type="button"
+                  >
+                    Change domain
+                  </button>
+                ) : (
+                  <div className="profile-domain-actions">
+                    <button
+                      className="profile-save-button"
+                      disabled={
+                        !domain || domain === profile.domain || domainBusy
+                      }
+                      onClick={() => void saveDomain()}
+                      type="button"
+                    >
+                      {domainBusy ? "Saving..." : "Save domain"}
+                    </button>
+                    <button
+                      className="profile-cancel-button"
+                      disabled={domainBusy}
+                      onClick={() => {
+                        setDomain(profile.domain);
+                        setChangingDomain(false);
+                        setDomainMessage("");
+                      }}
+                      type="button"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+              <p className="mt-4 text-sm text-white">
+                {DOMAINS.find((item) => item.id === domain)?.name ?? domain}
+              </p>
+              {changingDomain && (
+                <div className="mt-4">
+                  <DomainPicker value={domain} onChange={setDomain} />
+                </div>
+              )}
+              {domainMessage && (
+                <p aria-live="polite" className="profile-editor-message">
+                  {domainMessage}
+                </p>
+              )}
+            </section>
+          </section>
+        </div>
+      )}
+
+      {badgeSlot !== null && isOwner && (
+        <div
+          className="profile-editor-backdrop profile-badge-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setBadgeSlot(null);
+          }}
+        >
+          <section
+            aria-labelledby="badge-gallery-title"
+            aria-modal="true"
+            className="profile-editor profile-badge-modal"
+            role="dialog"
+          >
+            <div className="profile-editor-header">
+              <div>
+                <p className="profile-eyebrow">Unlocked collection</p>
+                <h2
+                  className="mt-2 text-xl font-bold text-white"
+                  id="badge-gallery-title"
+                >
+                  Choose a badge for slot {badgeSlot + 1}
+                </h2>
+                <p className="mt-1 text-sm text-slate-400">
+                  Select one earned badge to feature in this slot.
+                </p>
+              </div>
+              <button
+                aria-label="Close badge collection"
+                className="profile-editor-close"
+                onClick={() => setBadgeSlot(null)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            {badgeLoading ? (
+              <p
+                aria-live="polite"
+                className="py-8 text-center text-sm text-slate-400"
+              >
+                Loading unlocked badges...
+              </p>
+            ) : badgeLoadError ? (
+              <div className="py-8 text-center">
+                <p aria-live="polite" className="text-sm text-slate-400">
+                  {badgeLoadError}
+                </p>
+                <button
+                  className="profile-save-button mt-4"
+                  onClick={() => setBadgeRefresh((value) => value + 1)}
+                  type="button"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : earnedBadges.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-400">
+                No unlocked badges yet. Earn a badge in a match to feature it
+                here.
+              </p>
+            ) : (
+              <div className="badge-gallery-grid">
+                {earnedBadges.map((badge) => {
+                  const selected =
+                    profile.featured_badges[badgeSlot] === badge.id;
+                  const usedElsewhere = profile.featured_badges.some(
+                    (id, index) => index !== badgeSlot && id === badge.id,
+                  );
+                  return (
+                    <button
+                      aria-pressed={selected}
+                      className={`badge-gallery-card${selected ? " is-selected" : ""}`}
+                      disabled={badgesBusy || usedElsewhere}
+                      key={badge.id}
+                      onClick={() =>
+                        void saveFeaturedBadge(badgeSlot, badge.id)
+                      }
+                      type="button"
+                    >
+                      <span className="badge-gallery-art">
+                        <img
+                          src={`/LEAP_ASSETS/badges/${badge.id}.png`}
+                          alt=""
+                          width="120"
+                          height="120"
+                          loading="lazy"
+                        />
+                      </span>
+                      <span className="badge-gallery-name">{badge.name}</span>
+                      <span className="badge-gallery-detail">
+                        {badge.requirementText}
+                      </span>
+                      {selected && (
+                        <span className="badge-gallery-status">Selected</span>
+                      )}
+                      {usedElsewhere && (
+                        <span className="badge-gallery-status">
+                          In another slot
+                        </span>
+                      )}
+                    </button>
                   );
                 })}
               </div>
-            </div>
-          );
-        })}
-      </section>
-      <div className="mt-10 border-t border-slate-800 pt-8">
-        <h2 className="text-xl font-bold text-white">Change your domain</h2>
-        <p className="mt-2 text-sm text-slate-400">
-          {nextAllowedAt
-            ? `You can change your domain again on ${dateLabel(nextAllowedAt.toISOString())}.`
-            : "Your first domain change is free."}
-        </p>
-        <div className="mt-5">
-          <DomainPicker
-            value={domain ?? activeProfile.domain}
-            onChange={setDomain}
-          />
+            )}
+            {badgesBusy && (
+              <p aria-live="polite" className="profile-editor-message">
+                Saving badge...
+              </p>
+            )}
+            {badgeMessage && (
+              <p aria-live="polite" className="profile-editor-message">
+                {badgeMessage}
+              </p>
+            )}
+          </section>
         </div>
-        <button
-          className="mt-5 rounded-lg bg-cyan-400 px-5 py-3 font-bold text-slate-950 hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
-          disabled={!domain || domain === activeProfile.domain || busy}
-          onClick={() => void saveDomain()}
-          type="button"
-        >
-          {busy ? "Saving..." : "Save domain"}
-        </button>
-        {message && <p className="mt-4 text-sm text-amber-200">{message}</p>}
-      </div>
-    </section>
+      )}
+    </main>
   );
 }
 
-function Info({ label, value }: { label: string; value: string }) {
+function ProfileStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-      <p className="text-sm text-slate-400">{label}</p>
-      <p className="mt-2 font-bold text-white">{value}</p>
+    <div className="profile-stat">
+      <p className="profile-eyebrow">{label}</p>
+      <p className="mt-2 truncate font-semibold text-white">{value}</p>
     </div>
   );
 }

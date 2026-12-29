@@ -23,6 +23,8 @@ export interface GameEvents {
 
 export interface Game {
   readonly matchId: string;
+  /** Stop work created during initialization if the match cannot be started. */
+  dispose(): void;
   start(
     players: GamePlayer[],
     options: { timerSeconds: TimerOptions | null },

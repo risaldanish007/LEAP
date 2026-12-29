@@ -124,7 +124,8 @@ describe("specific room lifecycle coverage", () => {
   it("[A-09] turns a null sync after membership into ended client state", () => {
     const roomStore = source("../../../client/src/socket/RoomStore.ts");
     expect(roomStore).toContain('type: "sync"; snapshot: RoomState | null');
-    expect(roomStore).toContain('kind: "ended", message: "Room ended."');
+    expect(roomStore).toContain('kind: "ended"');
+    expect(roomStore).toContain('message: "Room ended."');
   });
 
   it("[A-10] creates the Socket.IO client only inside the provider effect", () => {
@@ -277,10 +278,12 @@ describe("specific room lifecycle coverage", () => {
 
   it("[C-11] remembers an invite URL code through the logged-out route", () => {
     const joinPage = source("../../../client/src/pages/JoinRoomPage.tsx");
-    const routes = source("../../../client/src/main.tsx");
+    const routes = source("../../../client/src/App.tsx");
     expect(routes).toContain('path="rooms/join"');
     expect(joinPage).toContain("roomJoinSchema.safeParse({ code })");
-    expect(joinPage).toContain("requestRoomNavigation(result.snapshot.code)");
+    expect(joinPage).toContain(
+      "requestRoomNavigation(outcome.result.snapshot.code)",
+    );
   });
 
   it("[C-12] rejoins a held own seat by code without adding a duplicate member", () => {
@@ -1066,6 +1069,19 @@ describe("specific room lifecycle coverage", () => {
     expect(pages.every((page) => !page.includes("useNavigate"))).toBe(true);
   });
 
+  it("[K-14] routes ended rooms to a dedicated navigation screen", () => {
+    const gate = source("../../../client/src/components/RoomGate.tsx");
+    const layout = source("../../../client/src/components/AppLayout.tsx");
+    const routes = source("../../../client/src/App.tsx");
+    const exit = source("../../../client/src/pages/RoomExitPage.tsx");
+    expect(gate).toContain("getRoomExitRedirect");
+    expect(routes).toContain('path="room-exit"');
+    expect(exit).toContain("Back to Arena");
+    expect(exit).toContain("Leaderboard");
+    expect(exit).toContain("My Profile");
+    expect(layout).not.toContain("alertdialog");
+  });
+
   it("[K-05] does not restore remembered codes and joins a room URL once", () => {
     const create = source("../../../client/src/pages/CreateRoomPage.tsx");
     const join = source("../../../client/src/pages/JoinRoomPage.tsx");
@@ -1078,7 +1094,7 @@ describe("specific room lifecycle coverage", () => {
   it("[K-06] requests room sync on each socket connect and clears after a null answer", () => {
     const provider = source("../../../client/src/socket/SocketProvider.tsx");
     expect(provider).toContain('nextSocket.on("connect", () =>');
-    expect(provider).toContain("nextSocket.emit(SOCKET_EVENTS.roomSync");
+    expect(provider).toContain("emitWithAck(SOCKET_EVENTS.roomSync)");
     expect(provider).toContain("snapshot: result.snapshot");
   });
 

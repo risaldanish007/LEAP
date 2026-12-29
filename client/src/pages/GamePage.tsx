@@ -10,6 +10,7 @@ import {
 import { BADGES } from "@leap/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import { useSocket } from "../socket/SocketProvider.js";
+import { runRoomAction } from "../socket/roomActions.js";
 import { LeaderBar } from "../components/LeaderBar.js";
 import { titleForLevel } from "@leap/shared";
 
@@ -35,6 +36,9 @@ function CsQuizView() {
     countdown,
     clearGameEnd,
     acceptRoomSnapshot,
+    acceptJoinedRoomSnapshot,
+    markRoomEnded,
+    leaveRoom: requestRoomLeave,
   } = useSocket();
   const [now, setNow] = useState(Date.now());
   const [answer, setAnswer] = useState("");
@@ -62,27 +66,52 @@ function CsQuizView() {
   }, [connected, leaving, rematching]);
 
   function leaveMatch() {
-    if (!socket || !activeRoom || leaving) return;
+    if (!activeRoom || leaving) return;
     setActionError("");
     setLeaving(true);
-    socket.emit(SOCKET_EVENTS.roomLeave, {}, (result) => {
-      setLeaving(false);
-      if (!result.ok) setActionError(result.message);
-    });
+    void requestRoomLeave()
+      .catch((error: unknown) => {
+        setActionError(
+          error instanceof Error ? error.message : "Could not leave the room.",
+        );
+      })
+      .finally(() => setLeaving(false));
   }
 
   useEffect(() => {
     if (!connected || !socket || !roomCode || activeRoom) return;
     if (attemptedJoinCode.current === roomCode) return;
     attemptedJoinCode.current = roomCode;
-    socket.emit(SOCKET_EVENTS.roomJoin, { code: roomCode }, (result) => {
-      if (!result.ok) {
-        setJoiningError(result.message);
-        return;
-      }
-      acceptRoomSnapshot(result.snapshot);
+    void runRoomAction(
+      socket,
+      (timeoutMs) =>
+        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomJoin, {
+          code: roomCode,
+        }),
+      (timeoutMs) =>
+        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
+      { type: "join", userId: session?.user.id ?? "", code: roomCode },
+    ).then((outcome) => {
+      if (outcome.kind === "unknown") {
+        if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
+        setJoiningError(outcome.message);
+      } else if (outcome.kind === "recovered") {
+        acceptJoinedRoomSnapshot(outcome.snapshot);
+      } else if (!outcome.result.ok) {
+        setJoiningError(outcome.result.message);
+        if (outcome.result.code === "ROOM_NOT_FOUND")
+          markRoomEnded(outcome.result.message, null, roomCode);
+      } else acceptJoinedRoomSnapshot(outcome.result.snapshot);
     });
-  }, [connected, socket, roomCode, activeRoom, acceptRoomSnapshot]);
+  }, [
+    connected,
+    socket,
+    roomCode,
+    activeRoom,
+    acceptRoomSnapshot,
+    acceptJoinedRoomSnapshot,
+    markRoomEnded,
+  ]);
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 50);
     return () => window.clearInterval(interval);
@@ -134,14 +163,33 @@ function CsQuizView() {
           if (!socket || rematching) return;
           setActionError("");
           setRematching(true);
-          socket.emit(SOCKET_EVENTS.roomRematch, {}, (result) => {
+          void runRoomAction(
+            socket,
+            (timeoutMs) =>
+              socket
+                .timeout(timeoutMs)
+                .emitWithAck(SOCKET_EVENTS.roomRematch, {}),
+            (timeoutMs) =>
+              socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
+            {
+              type: "rematch",
+              userId: session?.user.id ?? "",
+              roomId: activeRoom.roomId,
+            },
+          ).then((outcome) => {
             setRematching(false);
-            if (!result.ok) {
-              setActionError(result.message);
-              return;
+            if (outcome.kind === "unknown") {
+              if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
+              setActionError(outcome.message);
+            } else if (outcome.kind === "recovered") {
+              acceptRoomSnapshot(outcome.snapshot);
+              clearGameEnd();
+            } else if (!outcome.result.ok) {
+              setActionError(outcome.result.message);
+            } else {
+              acceptRoomSnapshot(outcome.result.snapshot);
+              clearGameEnd();
             }
-            acceptRoomSnapshot(result.snapshot);
-            clearGameEnd();
           });
         }}
         actionError={actionError}
@@ -171,27 +219,45 @@ function CsQuizView() {
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-5xl px-5 pb-14 pt-20 sm:px-10 sm:pt-28">
-      <div className="flex items-center justify-between gap-4">
+    <main className="arena-page arena-match-page mx-auto min-h-screen max-w-5xl px-5 pb-14 pt-20 sm:px-10 sm:pt-28">
+      <header className="arena-match-header flex items-center justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">
-            CS Quiz - Room {activeRoom.code}
+          <p className="arena-eyebrow text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">
+            <span aria-hidden="true" className="arena-status-led" />
+            CS Quiz <span className="arena-header-divider">/</span> Room{" "}
+            {activeRoom.code}
           </p>
           <h1 className="mt-2 text-3xl font-bold text-white">
             {gameQuestion
               ? `Question ${gameQuestion.questionNumber}`
               : "Get ready"}
           </h1>
+          <p className="mt-2 text-xs uppercase tracking-[0.14em] text-slate-500">
+            {gameQuestion
+              ? `Question ${gameQuestion.questionNumber}`
+              : startsIn > 0
+                ? "Match starting"
+                : "Waiting for question"}
+          </p>
         </div>
-        <div className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-lg font-bold tabular-nums text-white">
-          {gameQuestion
-            ? `${Math.ceil(remainingMs / 1000)}s`
-            : startsIn > 0
-              ? Math.ceil(startsIn / 1000)
-              : "Syncing"}
+        <div className="arena-timer-wrap">
+          <span className="arena-micro-label">Time remaining</span>
+          <div
+            aria-live="polite"
+            className="arena-timer rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-lg font-bold tabular-nums text-white"
+          >
+            {gameQuestion
+              ? `${Math.ceil(remainingMs / 1000)}s`
+              : startsIn > 0
+                ? Math.ceil(startsIn / 1000)
+                : "Syncing"}
+          </div>
         </div>
-      </div>
-      <section className="mt-7 space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
+      </header>
+      <section
+        aria-label="Live scores"
+        className="arena-scoreboard mt-7 space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-5"
+      >
         {scores.map((playerScore) => {
           const player = activeRoom.players.find(
             (item) => item.userId === playerScore.userId,
@@ -200,15 +266,22 @@ function CsQuizView() {
           return (
             <div
               key={playerScore.userId}
-              className={isMe ? "rounded-xl bg-cyan-950/40 p-2" : "p-2"}
+              className={`arena-score-row ${isMe ? "arena-score-row--self" : ""}`}
             >
-              <div className="mb-1 flex justify-between text-sm">
-                <span className="text-white">
+              <div className="arena-score-heading">
+                <span
+                  aria-hidden="true"
+                  className="arena-player-avatar arena-player-avatar--small"
+                >
+                  {(player?.username ?? "P").slice(0, 1).toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-white">
                   {player?.username ?? "Player"}
                   {isMe ? " (you)" : ""}
                 </span>
-                <span className="text-slate-300">
-                  {playerScore.points} / {QUIZ_TARGET_SCORE}
+                <span className="font-mono text-sm text-slate-300">
+                  {playerScore.points}
+                  <span className="text-slate-500"> / {QUIZ_TARGET_SCORE}</span>
                 </span>
               </div>
               <div className="h-3 overflow-hidden rounded-full bg-slate-800">
@@ -223,7 +296,7 @@ function CsQuizView() {
           );
         })}
       </section>
-      <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-7">
+      <section className="arena-question-panel mt-6 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-7">
         {gameQuestion ? (
           <>
             <div className="mb-5 flex items-center gap-3">
@@ -249,7 +322,7 @@ function CsQuizView() {
             {gameRound ? (
               <div
                 aria-live="polite"
-                className="mt-6 rounded-xl border border-cyan-500/30 bg-cyan-950/40 p-4 text-white"
+                className={`arena-round-feedback mt-6 rounded-xl border border-cyan-500/30 bg-cyan-950/40 p-4 text-white ${gameRound.winnerId ? "arena-feedback--success" : ""}`}
               >
                 {gameRound.winnerId
                   ? `${activeRoom.players.find((player) => player.userId === gameRound.winnerId)?.username ?? "A player"} got it`
@@ -271,21 +344,24 @@ function CsQuizView() {
                   onChange={(event) => setAnswer(event.target.value)}
                   disabled={lockoutMs > 0 || !gameQuestion || remainingMs === 0}
                   placeholder="Type your answer"
-                  className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-cyan-300 disabled:opacity-50"
+                  className="arena-answer-input min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-white outline-none focus:border-cyan-300 disabled:opacity-50"
                 />
                 <button
                   type="submit"
                   disabled={
                     lockoutMs > 0 || !answer.trim() || remainingMs === 0
                   }
-                  className="rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 disabled:opacity-50"
+                  className="arena-primary-button rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 disabled:opacity-50"
                 >
                   Submit
                 </button>
               </form>
             )}
             {lockoutMs > 0 && (
-              <p aria-live="polite" className="mt-3 text-sm text-rose-200">
+              <p
+                aria-live="polite"
+                className="arena-feedback--error mt-3 text-sm text-rose-200"
+              >
                 Wrong answer, locked for {lockoutSeconds} seconds.
               </p>
             )}
@@ -297,13 +373,17 @@ function CsQuizView() {
       <button
         className="mt-6 inline-block text-sm font-medium text-slate-400 hover:text-white"
         onClick={leaveMatch}
+        aria-busy={leaving}
         disabled={leaving}
         type="button"
       >
         {leaving ? "Leaving..." : "Leave match"}
       </button>
       {actionError && (
-        <p role="alert" className="mt-3 text-sm text-rose-200">
+        <p
+          role="alert"
+          className="arena-feedback--error mt-3 text-sm text-rose-200"
+        >
           {actionError}
         </p>
       )}
@@ -326,6 +406,9 @@ function TypeBattleView() {
     gameEnd,
     clearGameEnd,
     acceptRoomSnapshot,
+    acceptJoinedRoomSnapshot,
+    markRoomEnded,
+    leaveRoom: requestRoomLeave,
   } = useSocket();
   const [now, setNow] = useState(Date.now());
   const [typed, setTyped] = useState(0);
@@ -355,24 +438,52 @@ function TypeBattleView() {
   }, [connected, leaving, rematching]);
 
   function leaveMatch() {
-    if (!socket || !activeRoom || leaving) return;
+    if (!activeRoom || leaving) return;
     setActionError("");
     setLeaving(true);
-    socket.emit(SOCKET_EVENTS.roomLeave, {}, (result) => {
-      setLeaving(false);
-      if (!result.ok) setActionError(result.message);
-    });
+    void requestRoomLeave()
+      .catch((error: unknown) => {
+        setActionError(
+          error instanceof Error ? error.message : "Could not leave the room.",
+        );
+      })
+      .finally(() => setLeaving(false));
   }
 
   useEffect(() => {
     if (!connected || !socket || !roomCode || activeRoom) return;
     if (attemptedJoinCode.current === roomCode) return;
     attemptedJoinCode.current = roomCode;
-    socket.emit(SOCKET_EVENTS.roomJoin, { code: roomCode }, (result) => {
-      if (!result.ok) setActionError(result.message);
-      else acceptRoomSnapshot(result.snapshot);
+    void runRoomAction(
+      socket,
+      (timeoutMs) =>
+        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomJoin, {
+          code: roomCode,
+        }),
+      (timeoutMs) =>
+        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
+      { type: "join", userId: session?.user.id ?? "", code: roomCode },
+    ).then((outcome) => {
+      if (outcome.kind === "unknown") {
+        if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
+        setActionError(outcome.message);
+      } else if (outcome.kind === "recovered") {
+        acceptJoinedRoomSnapshot(outcome.snapshot);
+      } else if (!outcome.result.ok) {
+        setActionError(outcome.result.message);
+        if (outcome.result.code === "ROOM_NOT_FOUND")
+          markRoomEnded(outcome.result.message, null, roomCode);
+      } else acceptJoinedRoomSnapshot(outcome.result.snapshot);
     });
-  }, [connected, socket, roomCode, activeRoom, acceptRoomSnapshot]);
+  }, [
+    connected,
+    socket,
+    roomCode,
+    activeRoom,
+    acceptRoomSnapshot,
+    acceptJoinedRoomSnapshot,
+    markRoomEnded,
+  ]);
 
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 50);
@@ -488,14 +599,33 @@ function TypeBattleView() {
           if (!socket || rematching) return;
           setActionError("");
           setRematching(true);
-          socket.emit(SOCKET_EVENTS.roomRematch, {}, (result) => {
+          void runRoomAction(
+            socket,
+            (timeoutMs) =>
+              socket
+                .timeout(timeoutMs)
+                .emitWithAck(SOCKET_EVENTS.roomRematch, {}),
+            (timeoutMs) =>
+              socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
+            {
+              type: "rematch",
+              userId: session?.user.id ?? "",
+              roomId: activeRoom.roomId,
+            },
+          ).then((outcome) => {
             setRematching(false);
-            if (!result.ok) {
-              setActionError(result.message);
-              return;
+            if (outcome.kind === "unknown") {
+              if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
+              setActionError(outcome.message);
+            } else if (outcome.kind === "recovered") {
+              acceptRoomSnapshot(outcome.snapshot);
+              clearGameEnd();
+            } else if (!outcome.result.ok) {
+              setActionError(outcome.result.message);
+            } else {
+              acceptRoomSnapshot(outcome.result.snapshot);
+              clearGameEnd();
             }
-            acceptRoomSnapshot(result.snapshot);
-            clearGameEnd();
           });
         }}
         actionError={actionError}
@@ -516,33 +646,44 @@ function TypeBattleView() {
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-5xl px-5 pb-14 pt-20 sm:px-10 sm:pt-28">
-      <div className="flex items-center justify-between gap-4">
+    <main className="arena-page arena-match-page mx-auto min-h-screen max-w-5xl px-5 pb-14 pt-20 sm:px-10 sm:pt-28">
+      <header className="arena-match-header flex items-center justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">
-            Type Battle - Room {activeRoom.code}
+          <p className="arena-eyebrow text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">
+            <span aria-hidden="true" className="arena-status-led" />
+            Type Battle <span className="arena-header-divider">
+              /
+            </span> Room {activeRoom.code}
           </p>
           <h1 className="mt-2 text-3xl font-bold text-white">
             {activeRoom.status === "countdown"
               ? "Get ready"
               : "Type the stream"}
           </h1>
+          <p className="mt-2 text-xs uppercase tracking-[0.14em] text-slate-500">
+            {activeRoom.status === "countdown"
+              ? "Match starting"
+              : "Live match"}
+          </p>
         </div>
-        <div
-          aria-live="polite"
-          className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-lg font-bold tabular-nums text-white"
-        >
-          {startsIn !== null && startsIn > 0
-            ? `${Math.ceil(startsIn / 1000)}`
-            : remainingMs !== null
-              ? formatTime(remainingMs)
-              : "Syncing"}
+        <div className="arena-timer-wrap">
+          <span className="arena-micro-label">Time remaining</span>
+          <div
+            aria-live="polite"
+            className="arena-timer rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-lg font-bold tabular-nums text-white"
+          >
+            {startsIn !== null && startsIn > 0
+              ? `${Math.ceil(startsIn / 1000)}`
+              : remainingMs !== null
+                ? formatTime(remainingMs)
+                : "Syncing"}
+          </div>
         </div>
-      </div>
+      </header>
 
       <section
         aria-label="Live player progress"
-        className="mt-7 space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-5"
+        className="arena-scoreboard mt-7 space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-5"
       >
         {(
           gameProgress?.players ??
@@ -585,12 +726,12 @@ function TypeBattleView() {
           })}
       </section>
 
-      <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-7">
+      <section className="arena-typing-panel mt-6 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-7">
         <p className="mb-4 text-sm text-slate-400">
           Type the highlighted stream. Wrong keys do not advance your progress.
         </p>
         <div
-          className="min-h-40 select-none rounded-xl bg-slate-950 p-5 font-mono text-lg leading-9 sm:text-xl"
+          className="arena-typing-display min-h-40 select-none rounded-xl bg-slate-950 p-5 font-mono text-lg leading-9 sm:text-xl"
           onKeyDown={onKeyDown}
           tabIndex={0}
           aria-label="Typing area. Focus here and type the displayed text."
@@ -604,7 +745,7 @@ function TypeBattleView() {
                       ? "text-cyan-300"
                       : index === typed
                         ? wrong
-                          ? "rounded bg-rose-500/30 text-rose-200"
+                          ? "arena-typing-error rounded bg-rose-500/30 text-rose-200"
                           : "rounded bg-white text-slate-950"
                         : "text-slate-400"
                   }
@@ -627,13 +768,17 @@ function TypeBattleView() {
       <button
         className="mt-6 inline-block text-sm font-medium text-slate-400 hover:text-white"
         onClick={leaveMatch}
+        aria-busy={leaving}
         disabled={leaving}
         type="button"
       >
         {leaving ? "Leaving..." : "Leave match"}
       </button>
       {actionError && (
-        <p role="alert" className="mt-3 text-sm text-rose-200">
+        <p
+          role="alert"
+          className="arena-feedback--error mt-3 text-sm text-rose-200"
+        >
           {actionError}
         </p>
       )}
@@ -660,7 +805,7 @@ function Results({
 }) {
   const savedResults = gameEnd.xpSaved ? gameEnd.results : [];
   return (
-    <main className="mx-auto min-h-screen max-w-3xl px-5 pb-12 pt-24 sm:px-10">
+    <main className="arena-page arena-results-page mx-auto min-h-screen max-w-3xl px-5 pb-12 pt-24 sm:px-10">
       <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
         {mode === "cs-quiz" ? "CS Quiz" : "Type Battle"} - Room {code}
       </p>
@@ -670,18 +815,24 @@ function Results({
           XP could not be saved for this match
         </p>
       )}
-      <ol className="mt-8 divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-slate-900/80 px-5">
+      <ol className="arena-results-list mt-8 divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-slate-900/80 px-5">
         {gameEnd.results.map((result) => {
           const saved = savedResults.find(
             (player) => player.userId === result.userId,
           );
           return (
             <li
-              className="flex flex-wrap items-center justify-between gap-3 py-4"
+              className={`arena-result-row flex flex-wrap items-center justify-between gap-3 py-4 ${result.placement === 1 ? "arena-result-row--winner" : ""}`}
               key={result.userId}
             >
-              <span className="font-semibold text-white">
-                #{result.placement} {result.username}
+              <span className="flex min-w-0 items-center gap-3 font-semibold text-white">
+                <span aria-hidden="true" className="arena-result-rank">
+                  {String(result.placement).padStart(2, "0")}
+                </span>
+                <span className="truncate">{result.username}</span>
+                {result.placement === 1 && (
+                  <span className="arena-winner-tag">Winner</span>
+                )}
                 {result.left ? " - Left" : ""}
                 {result.forfeited ? " - Forfeited" : ""}
               </span>
@@ -694,7 +845,7 @@ function Results({
                 <div className="w-full text-sm text-emerald-200">
                   {result.userId === userId && saved.newBadges.length > 0 && (
                     <section className="my-3 grid gap-3 sm:grid-cols-2">
-                      <h2 className="col-span-full text-lg font-bold text-amber-200">
+                      <h2 className="arena-feedback--success col-span-full text-lg font-bold text-amber-200">
                         New badge unlocked!
                       </h2>
                       {saved.newBadges.map((id) => {
@@ -726,7 +877,7 @@ function Results({
                       Total: {saved.totalXp.toLocaleString()} XP - Level{" "}
                       {saved.levelAfter} - {titleForLevel(saved.levelAfter)}
                       {saved.levelAfter > saved.levelBefore && (
-                        <p className="mt-2 font-bold text-amber-200">
+                        <p className="arena-feedback--success mt-2 font-bold text-amber-200">
                           Level up!
                         </p>
                       )}
@@ -739,7 +890,7 @@ function Results({
         })}
       </ol>
       <button
-        className="mt-7 rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200"
+        className="arena-primary-button mt-7 rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200"
         onClick={onBackToLobby}
         disabled={pending}
         type="button"
@@ -747,7 +898,10 @@ function Results({
         {pending ? "Returning..." : "Back to lobby"}
       </button>
       {actionError && (
-        <p role="alert" className="mt-3 text-sm text-rose-200">
+        <p
+          role="alert"
+          className="arena-feedback--error mt-3 text-sm text-rose-200"
+        >
           {actionError}
         </p>
       )}
@@ -757,7 +911,7 @@ function Results({
 
 function GameMessage({ title, message }: { title: string; message: string }) {
   return (
-    <main className="mx-auto flex min-h-screen max-w-xl flex-col items-start justify-center px-5">
+    <main className="arena-page arena-message-page mx-auto flex min-h-screen max-w-xl flex-col items-start justify-center px-5">
       <h1 className="text-3xl font-bold text-white">{title}</h1>
       <p className="mt-3 text-slate-400">{message}</p>
       <Link className="mt-6 font-semibold text-cyan-300" to="/">
