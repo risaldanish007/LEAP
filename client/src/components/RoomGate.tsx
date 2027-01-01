@@ -19,13 +19,13 @@ export function RoomGate() {
     location.pathname === "/rooms/join";
   const routeMatch = location.pathname.match(/^\/room\/([^/]+)(\/game)?$/);
   const routeCode = routeMatch?.[1]?.toUpperCase();
+  const exitRedirect = getRoomExitRedirect(
+    location.pathname,
+    roomStore,
+    socketError?.code ?? null,
+  );
 
   useEffect(() => {
-    const exitRedirect = getRoomExitRedirect(
-      location.pathname,
-      roomStore,
-      socketError?.code ?? null,
-    );
     if (exitRedirect) {
       navigate(exitRedirect, { replace: true });
       return;
@@ -72,7 +72,7 @@ export function RoomGate() {
     }
   }, [
     room,
-    roomStore.kind,
+    exitRedirect,
     gameEnd,
     socketError,
     navigationIntent,
@@ -83,6 +83,8 @@ export function RoomGate() {
     navigate,
   ]);
 
+  // Unmount invite effects before the navigation effect runs.
+  if (exitRedirect) return null;
   if (room && routeCode && routeCode !== room.code) {
     return (
       <GateMessage title="You are already in a room">

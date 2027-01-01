@@ -56,6 +56,9 @@ export function createLeaderboardResponse(
 
   const response: LeaderboardResponse = {
     top,
+    category: "overall",
+    timeFilter: "all-time",
+    resetsAt: null,
     me: meProfile
       ? {
           ...toEntry(

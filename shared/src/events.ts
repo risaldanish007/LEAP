@@ -81,7 +81,17 @@ export const roomJoinSchema = z
   })
   .strict();
 
-export const roomLeaveSchema = z.object({}).strict();
+export const roomLeaveSchema = z
+  .object({
+    membership: z
+      .object({
+        roomId: z.string().uuid(),
+        version: z.number().int().positive(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 export const roomKickSchema = z.object({ userId: z.string().uuid() }).strict();
 export const roomStartSchema = z.object({}).strict();
 export const roomRematchSchema = z.object({}).strict();
@@ -355,7 +365,7 @@ export interface ClientToServerEvents {
     acknowledge?: (result: RoomActionAck<{ snapshot: RoomState }>) => void,
   ) => void;
   "room:leave": (
-    payload: Record<string, never>,
+    payload: z.infer<typeof roomLeaveSchema>,
     acknowledge?: (
       result: RoomActionAck<{ snapshot: RoomState | null }>,
     ) => void,
@@ -383,7 +393,11 @@ export interface ClientToServerEvents {
 
 export interface ServerToClientEvents {
   "room:state": (state: RoomState) => void;
-  "room:left": (payload: { roomId: string; code: string }) => void;
+  "room:left": (payload: {
+    roomId: string;
+    code: string;
+    version: number;
+  }) => void;
   "room:kicked": (payload: {
     roomId: string;
     code: string;

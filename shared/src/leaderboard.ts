@@ -9,6 +9,7 @@ export const leaderboardEntrySchema = z
     level: z.number().int().min(1),
     title: z.string(),
     xp: z.number().int().min(0),
+    stat: z.number().nullable().optional(),
   })
   .strict();
 
@@ -24,6 +25,11 @@ export const leaderboardResponseSchema = z
   .object({
     top: z.array(leaderboardEntrySchema).max(50),
     me: myLeaderboardEntrySchema.nullable(),
+    category: z
+      .enum(["overall", "type-battle", "cs-quiz", "math-duel"])
+      .default("overall"),
+    timeFilter: z.enum(["all-time", "12h"]).default("all-time"),
+    resetsAt: z.string().datetime({ offset: true }).nullable().default(null),
   })
   .strict();
 

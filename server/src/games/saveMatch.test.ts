@@ -35,6 +35,7 @@ const input: MatchSaveInput = {
   durationSeconds: 30,
   endReason: "completed",
   endedAt: "2026-12-17T12:00:00.000Z",
+  startedAt: "2026-12-17T11:59:30.000Z",
   playerCountAtStart: 2,
   players: participants,
 };
@@ -117,10 +118,11 @@ describe("MatchSaveService", () => {
       expect(captured).toMatchObject({
         mode: "math-duel",
         duration_seconds: duration,
+        started_at: input.startedAt,
       });
       expect(captured.players).toMatchObject([
-        { score: 90, wpm: null },
-        { score: 60, wpm: null },
+        { score: 90, wpm: null, correct_answers: null },
+        { score: 60, wpm: null, correct_answers: null },
       ]);
       expect(result.players[0].xpAwarded).toBe(
         duration === 30 ? 60 : duration === 60 ? 72 : 90,
@@ -131,6 +133,32 @@ describe("MatchSaveService", () => {
       expect(result.players[0].newBadges).toEqual(["badge_math_wins_01"]);
     },
   );
+
+  it("persists CS Quiz correct answers from the authoritative game result", async () => {
+    let captured: Record<string, unknown> = {};
+    const database = new FakeMatchDatabase();
+    const rpc: MatchRpcClient = {
+      rpc: (name, args) => {
+        captured = args.payload;
+        return database.rpc(name, args);
+      },
+    };
+    await new MatchSaveService(rpc).save({
+      ...input,
+      mode: "cs-quiz",
+      durationSeconds: null,
+      players: participants.map((player, index) => ({
+        ...player,
+        wpm: null,
+        correctAnswers: index === 0 ? 7 : 3,
+      })),
+    });
+
+    expect(captured.players).toMatchObject([
+      { correct_answers: 7, wpm: null },
+      { correct_answers: 3, wpm: null },
+    ]);
+  });
 
   it("does not double-award Math Duel XP after a lost commit response", async () => {
     const db = new FakeMatchDatabase({ loseFirstResponseAfterCommit: true });

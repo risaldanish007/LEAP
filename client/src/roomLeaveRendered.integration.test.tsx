@@ -7,8 +7,9 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
-import type { ComponentType, ReactNode } from "react";
+import { useRef, type ComponentType, type ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { io as createClient, type Socket } from "socket.io-client";
 import type { RoomActionAck, RoomCreatePayload, RoomState } from "@leap/shared";
@@ -18,22 +19,26 @@ import {
   type RoomIdentity,
 } from "../../server/src/rooms/RoomManager.js";
 import { createSocketServer } from "../../server/src/rooms/socketServer.js";
+import { TypeBattleGame } from "../../server/src/games/typeBattle.js";
 
 const auth = vi.hoisted(() => ({ current: "" }));
 
 vi.mock("./auth/AuthContext.js", () => ({
   AuthProvider: ({ children }: { children: ReactNode }) => children,
-  useAuth: () => ({
-    session: {
-      access_token: auth.current,
-      user: { id: auth.current },
-    },
-    profile: { username: `Player-${auth.current.slice(-2)}` },
-    loading: false,
-    error: null,
-    emailVerified: true,
-    refreshProfile: async () => undefined,
-  }),
+  useAuth: function useAuth() {
+    const userId = useRef(auth.current).current;
+    return {
+      session: {
+        access_token: userId,
+        user: { id: userId },
+      },
+      profile: { username: `Player-${userId.slice(-2)}` },
+      loading: false,
+      error: null,
+      emailVerified: true,
+      refreshProfile: async () => undefined,
+    };
+  },
 }));
 
 vi.mock("./lib/supabase.js", () => ({ supabase: { auth: {} } }));
@@ -147,132 +152,163 @@ afterEach(async () => {
 });
 
 describe("rendered room lobby with a real room server", () => {
-  it("does not rejoin a guest from the stale lobby route after a real leave", async () => {
-    const roomCodes = ["A2R2M3", "B2R2M3"];
-    const manager = new RoomManager({
-      generateCode: () => roomCodes.shift() ?? "C2R2M3",
-    });
-    let joinCommits = 0;
-    manager.subscribeChanges((change) => {
-      if (change.event === "joined") joinCommits += 1;
-    });
-    httpServer = createServer();
-    const handle = createSocketServer({
-      httpServer,
-      clientOrigin: window.location.origin,
-      roomManager: manager,
-      idleCleanupIntervalMs: null,
-      profileCheckIntervalMs: null,
-      verifyToken: async (token) =>
-        identities.has(token) ? { userId: token } : null,
-      loadProfile: async (userId) => {
-        const user = identities.get(userId);
-        return user
-          ? { username: user.username, level: user.level, domain: user.domain }
-          : null;
-      },
-    });
-    closeSocketServer = handle.close;
-    await new Promise<void>((resolve) =>
-      httpServer?.listen(0, "127.0.0.1", resolve),
-    );
-    const address = httpServer.address();
-    if (!address || typeof address === "string")
-      throw new Error("No test server port was assigned.");
-    const url = `http://127.0.0.1:${address.port}`;
-    const hostActions = await connect(url, host);
-    const created = await createRoom(hostActions, {
-      mode: "type-battle",
-      size: 2,
-      timerSeconds: 30,
-    });
-    expect(created).toMatchObject({ ok: true, code: "A2R2M3" });
+  it.each(["lobby", "countdown", "host"])(
+    "does not rejoin after a real %s leave",
+    async (scenario) => {
+      const roomCodes = ["A2R2M3", "B2R2M3"];
+      const manager = new RoomManager({
+        gameFactory: (_, events) => new TypeBattleGame(events, 1),
+        generateCode: () => roomCodes.shift() ?? "C2R2M3",
+      });
+      let joinCommits = 0;
+      manager.subscribeChanges((change) => {
+        if (change.event === "joined") joinCommits += 1;
+      });
+      httpServer = createServer();
+      const handle = createSocketServer({
+        httpServer,
+        clientOrigin: window.location.origin,
+        roomManager: manager,
+        idleCleanupIntervalMs: null,
+        profileCheckIntervalMs: null,
+        verifyToken: async (token) =>
+          identities.has(token) ? { userId: token } : null,
+        loadProfile: async (userId) => {
+          const user = identities.get(userId);
+          return user
+            ? {
+                username: user.username,
+                level: user.level,
+                domain: user.domain,
+              }
+            : null;
+        },
+      });
+      closeSocketServer = handle.close;
+      await new Promise<void>((resolve) =>
+        httpServer?.listen(0, "127.0.0.1", resolve),
+      );
+      const address = httpServer.address();
+      if (!address || typeof address === "string")
+        throw new Error("No test server port was assigned.");
+      const url = `http://127.0.0.1:${address.port}`;
+      const hostActions = await connect(url, host);
+      const created = await createRoom(hostActions, {
+        mode: "type-battle",
+        size: 2,
+        timerSeconds: 30,
+      });
+      expect(created).toMatchObject({ ok: true, code: "A2R2M3" });
 
-    vi.stubEnv("VITE_SERVER_URL", url);
-    const [{ SocketProvider }, { RoomGate }, { LobbyPage }, { useSocket }] =
-      await Promise.all([
-        import("./socket/SocketProvider.js"),
-        import("./components/RoomGate.js"),
-        import("./pages/LobbyPage.js"),
-        import("./socket/SocketProvider.js"),
+      vi.stubEnv("VITE_SERVER_URL", url);
+      const { GamePage } = await import("./pages/GamePage.js");
+      const [{ SocketProvider }, { RoomGate }, { LobbyPage }, { useSocket }] =
+        await Promise.all([
+          import("./socket/SocketProvider.js"),
+          import("./components/RoomGate.js"),
+          import("./pages/LobbyPage.js"),
+          import("./socket/SocketProvider.js"),
+        ]);
+
+      const guestSocket = await connect(url, guest);
+      const joined = await joinRoom(guestSocket, "A2R2M3");
+      expect(joined).toMatchObject({
+        ok: true,
+        snapshot: {
+          players: [{ userId: host.userId }, { userId: guest.userId }],
+        },
+      });
+      expect(joinCommits).toBe(1);
+      const hostState: { snapshot: RoomState | null } = { snapshot: null };
+      hostActions.on(SOCKET_EVENTS.roomState, (snapshot: RoomState) => {
+        hostState.snapshot = snapshot;
+      });
+
+      const leaver = scenario === "host" ? host : guest;
+      const remaining = scenario === "host" ? guest : host;
+      if (scenario === "host")
+        guestSocket.on(SOCKET_EVENTS.roomState, (snapshot) => {
+          hostState.snapshot = snapshot;
+        });
+      function renderPlayer(player: RoomIdentity) {
+        auth.current = player.userId;
+        return within(
+          render(
+            <SocketProvider>
+              <MemoryRouter initialEntries={["/room/A2R2M3"]}>
+                <Routes>
+                  <Route element={<RoomGate />}>
+                    <Route path="/room/:code/game" element={<GamePage />} />
+                    <Route
+                      path="/room/:code"
+                      element={
+                        <GuestLobbyWhenSynced
+                          useSocket={useSocket}
+                          LobbyPage={LobbyPage}
+                        />
+                      }
+                    />
+                    <Route
+                      path="/room-exit"
+                      element={<h1>You have left the room</h1>}
+                    />
+                  </Route>
+                </Routes>
+              </MemoryRouter>
+            </SocketProvider>,
+          ).container,
+        );
+      }
+      const leavingUI = renderPlayer(leaver);
+      expect(
+        await leavingUI.findByRole("heading", { name: "Room A2R2M3" }),
+      ).toBeTruthy();
+      const remainingUI = renderPlayer(remaining);
+      expect(await remainingUI.findByText(host.username)).toBeTruthy();
+      expect(await remainingUI.findByText(guest.username)).toBeTruthy();
+      const staleJoinState = manager.getRoom("A2R2M3");
+      expect(staleJoinState?.players.map((player) => player.userId)).toEqual([
+        host.userId,
+        guest.userId,
       ]);
 
-    const guestSocket = await connect(url, guest);
-    const joined = await joinRoom(guestSocket, "A2R2M3");
-    expect(joined).toMatchObject({
-      ok: true,
-      snapshot: {
-        players: [{ userId: host.userId }, { userId: guest.userId }],
-      },
-    });
-    expect(joinCommits).toBe(1);
-    const hostState: { snapshot: RoomState | null } = { snapshot: null };
-    hostActions.on(SOCKET_EVENTS.roomState, (snapshot: RoomState) => {
-      hostState.snapshot = snapshot;
-    });
+      if (scenario === "countdown") {
+        expect(
+          await hostActions.emitWithAck(SOCKET_EVENTS.roomStart, {}),
+        ).toMatchObject({ ok: true });
+        fireEvent.click(
+          await leavingUI.findByRole("button", { name: "Exit Arena" }),
+        );
+      } else
+        fireEvent.click(leavingUI.getByRole("button", { name: "Leave room" }));
+      expect(
+        await screen.findByRole("heading", { name: "You have left the room" }),
+      ).toBeTruthy();
+      expect(await remainingUI.findByText("01 / 02")).toBeTruthy();
+      expect(remainingUI.queryByText(leaver.username)).toBeNull();
+      expect(remainingUI.getByText(remaining.username)).toBeTruthy();
+      expect(joinCommits).toBe(1);
+      expect(manager.getRoomForUser(leaver.userId)).toBeNull();
+      expect(manager.getRoom("A2R2M3")?.hostId).toBe(remaining.userId);
+      expect(leavingUI.queryByText(guest.username)).toBeNull();
+      expect(
+        hostState.snapshot?.players.map((player) => player.userId),
+      ).toEqual([remaining.userId]);
 
-    auth.current = guest.userId;
-    render(
-      <SocketProvider>
-        <MemoryRouter initialEntries={["/room/A2R2M3"]}>
-          <Routes>
-            <Route element={<RoomGate />}>
-              <Route
-                path="/room/:code"
-                element={
-                  <GuestLobbyWhenSynced
-                    useSocket={useSocket}
-                    LobbyPage={LobbyPage}
-                  />
-                }
-              />
-              <Route
-                path="/room-exit"
-                element={<h1>You have left the room</h1>}
-              />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </SocketProvider>,
-    );
-    expect(
-      await screen.findByRole("heading", { name: "Room A2R2M3" }),
-    ).toBeTruthy();
-    expect(await screen.findByText(host.username)).toBeTruthy();
-    expect(await screen.findByText(guest.username)).toBeTruthy();
-    const staleJoinState = manager.getRoom("A2R2M3");
-    expect(staleJoinState?.players.map((player) => player.userId)).toEqual([
-      host.userId,
-      guest.userId,
-    ]);
+      if (staleJoinState)
+        handle.io.to("A2R2M3").emit(SOCKET_EVENTS.roomState, staleJoinState);
 
-    screen.getByRole("button", { name: "Leave room" }).click();
-    expect(
-      await screen.findByRole("heading", { name: "You have left the room" }),
-    ).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(joinCommits).toBe(1);
-    expect(manager.getRoomForUser(guest.userId)).toBeNull();
-    expect(screen.queryByText(guest.username)).toBeNull();
-    expect(hostState.snapshot?.players.map((player) => player.userId)).toEqual([
-      host.userId,
-    ]);
-
-    if (!hostActions.id) throw new Error("Host socket did not connect.");
-    const hostServerSocket = handle.io.sockets.sockets.get(hostActions.id);
-    expect(hostServerSocket).toBeTruthy();
-    if (staleJoinState)
-      hostServerSocket?.emit(SOCKET_EVENTS.roomState, staleJoinState);
-    await waitFor(() => expect(screen.queryByText(guest.username)).toBeNull());
-
-    const guestActions = await connect(url, guest);
-    const retry = await createRoom(guestActions, {
-      mode: "type-battle",
-      size: 2,
-      timerSeconds: 30,
-    });
-    expect(retry).toMatchObject({ ok: true, code: "B2R2M3" });
-  });
+      const guestActions = await connect(url, leaver);
+      const retry = await createRoom(guestActions, {
+        mode: "type-battle",
+        size: 2,
+        timerSeconds: 30,
+      });
+      expect(retry).toMatchObject({ ok: true, code: "B2R2M3" });
+      expect(remainingUI.queryByText(leaver.username)).toBeNull();
+      expect(joinCommits).toBe(1);
+    },
+  );
 
   it.each([
     { name: "the same room", code: "A2R2M3" },
@@ -400,6 +436,7 @@ describe("rendered room lobby with a real room server", () => {
         await screen.findByRole("button", { name: "Join another room" }),
       ).toBeTruthy();
       expect(manager.getRoomForUser(guest.userId)).toBeNull();
+      const afterLeave = manager.getRoom("A2R2M3");
       fireEvent.click(
         screen.getByRole("button", { name: "Join another room" }),
       );
@@ -440,10 +477,31 @@ describe("rendered room lobby with a real room server", () => {
           ?.players.filter((player) => player.userId === guest.userId),
       ).toHaveLength(1);
 
-      if (previousMembership) {
+      if (previousMembership && afterLeave) {
+        const membership = {
+          roomId: previousMembership.roomId,
+          version: previousMembership.version,
+        };
         handle.io
           .to(targetCode)
           .emit(SOCKET_EVENTS.roomState, previousMembership);
+        handle.io
+          .to(rejoinedSocketId!)
+          .emit(SOCKET_EVENTS.roomState, afterLeave);
+        handle.io.to(rejoinedSocketId!).emit(SOCKET_EVENTS.roomLeft, {
+          roomId: afterLeave.roomId,
+          code: afterLeave.code,
+          version: afterLeave.version,
+        });
+        expect(
+          await duplicateJoinSocket.emitWithAck(SOCKET_EVENTS.roomLeave, {
+            membership,
+          }),
+        ).toMatchObject({ ok: false, code: "NOT_IN_ROOM" });
+        // A subsequent real roster change proves the old packets were processed.
+        targetHostSocket.disconnect();
+        expect(await screen.findByText("Reconnecting")).toBeTruthy();
+        expect(manager.getRoomForUser(guest.userId)?.code).toBe(targetCode);
         await waitFor(() =>
           expect(
             screen.getByRole("heading", { name: `Room ${targetCode}` }),

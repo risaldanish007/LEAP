@@ -21,7 +21,13 @@ export type RoomStoreAction =
       code: string | null;
       message: string;
     }
-  | { type: "left"; roomId: string; message?: string }
+  | {
+      type: "left";
+      roomId: string;
+      code?: string;
+      version?: number;
+      message?: string;
+    }
   | { type: "kicked"; roomId: string; message: string }
   | { type: "closed"; roomId: string; message: string }
   | { type: "clear" };
@@ -60,15 +66,24 @@ export function reduceRoomStore(
     action.type === "left"
       ? (action.message ?? "You left the room.")
       : action.message;
-  return finishRoom(state, {
+  const ended = finishRoom(state, {
     type: "ended",
     roomId: action.roomId,
     code:
       state.kind === "inRoom" && state.snapshot.roomId === action.roomId
         ? state.snapshot.code
-        : null,
+        : action.type === "left"
+          ? (action.code ?? null)
+          : null,
     message,
   });
+  if (
+    action.type === "left" &&
+    action.version !== undefined &&
+    ended.kind === "ended"
+  )
+    return { ...ended, version: action.version };
+  return ended;
 }
 
 function finishRoom(

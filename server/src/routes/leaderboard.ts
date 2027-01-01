@@ -1,14 +1,26 @@
 import { z } from "zod";
 import type { Request, Response } from "express";
-import { domainIdSchema } from "@leap/shared";
+import {
+  domainIdSchema,
+  leaderboardResponseSchema,
+  titleForLevel,
+} from "@leap/shared";
 import { createRateLimiter } from "../lib/rateLimit.js";
 import {
   createLeaderboardResponse,
   type LeaderboardProfile,
 } from "../lib/leaderboardRanking.js";
 import { supabaseAdmin } from "../lib/supabaseAdmin.js";
+import { currentLeaderboardWindow } from "../lib/leaderboardWindows.js";
 
-export const leaderboardQuerySchema = z.object({}).strict();
+export const leaderboardQuerySchema = z
+  .object({
+    category: z
+      .enum(["overall", "type-battle", "cs-quiz", "math-duel"])
+      .default("overall"),
+    time: z.enum(["all-time", "12h"]).default("all-time"),
+  })
+  .strict();
 const leaderboardProfileSchema = z
   .object({
     id: z.string().uuid(),
@@ -56,6 +68,62 @@ export async function handleLeaderboardRequest(
   }
 
   try {
+    const { category, time } = parsedQuery.data;
+    if (category !== "overall" || time !== "all-time") {
+      const now = new Date();
+      const window = currentLeaderboardWindow(now);
+      const { data, error } = await supabaseAdmin.rpc(
+        "get_leaderboard_ranked",
+        {
+          p_category: category,
+          p_time_filter: time,
+          p_window_start: time === "12h" ? window.startsAt.toISOString() : null,
+          p_window_end: time === "12h" ? window.endsAt.toISOString() : null,
+          p_user_id: response.locals.userId as string,
+        },
+      );
+      if (error) throw error;
+      const raw = z
+        .object({
+          top: z.array(
+            z.object({
+              rank: z.number().int(),
+              username: z.string(),
+              domain: domainIdSchema,
+              level: z.number().int(),
+              xp: z.number().int().nonnegative(),
+              stat: z.number().nullable(),
+            }),
+          ),
+          me: z
+            .object({
+              rank: z.number().int(),
+              username: z.string(),
+              domain: domainIdSchema,
+              level: z.number().int(),
+              xp: z.number().int().nonnegative(),
+              stat: z.number().nullable(),
+              inTop: z.boolean(),
+            })
+            .nullable(),
+          category: z.enum(["overall", "type-battle", "cs-quiz", "math-duel"]),
+          timeFilter: z.enum(["all-time", "12h"]),
+          resetsAt: z.string().datetime({ offset: true }).nullable(),
+        })
+        .parse(data);
+      const addTitle = (entry: (typeof raw.top)[number]) => ({
+        ...entry,
+        title: titleForLevel(entry.level),
+      });
+      response.json(
+        leaderboardResponseSchema.parse({
+          ...raw,
+          top: raw.top.map(addTitle),
+          me: raw.me ? { ...addTitle(raw.me), inTop: raw.me.inTop } : null,
+        }),
+      );
+      return;
+    }
     const userId = response.locals.userId as string;
     const [{ data: meData, error: meError }, topProfiles] = await Promise.all([
       supabaseAdmin

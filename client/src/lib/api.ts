@@ -51,6 +51,9 @@ export async function getMyProfile(token: string): Promise<Profile | null> {
 
 export async function getLeaderboard(
   token: string,
+  category: "overall" | "type-battle" | "cs-quiz" | "math-duel" = "overall",
+  time: "all-time" | "12h" = "all-time",
 ): Promise<LeaderboardResponse> {
-  return apiRequest<LeaderboardResponse>("/leaderboard", token);
+  const query = new URLSearchParams({ category, time });
+  return apiRequest<LeaderboardResponse>(`/leaderboard?${query}`, token);
 }

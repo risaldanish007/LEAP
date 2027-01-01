@@ -12,6 +12,7 @@ export interface GameResult {
   wpm: number | null;
   placement: number;
   forfeited: boolean;
+  correctAnswers?: number | null;
   mathStats?: GameEnd["results"][number]["mathStats"];
 }
 

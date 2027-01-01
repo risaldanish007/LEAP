@@ -442,6 +442,7 @@ export class CsQuizGame implements Game {
       wpm: null,
       placement: index + 1,
       forfeited: score.forfeited,
+      correctAnswers: score.correctAnswers,
     }));
   }
 }

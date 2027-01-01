@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
@@ -12,28 +12,73 @@ import "./LeaderboardPage.css";
 
 export function LeaderboardPage() {
   const { session } = useAuth();
+  const [category, setCategory] = useState<
+    "overall" | "type-battle" | "cs-quiz" | "math-duel"
+  >("overall");
+  const [time, setTime] = useState<"all-time" | "12h">("all-time");
+  const [now, setNow] = useState(Date.now());
+  const requestId = useRef(0);
   const [board, setBoard] = useState<LeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const loadBoard = useCallback(async () => {
     if (!session) return;
+    const request = ++requestId.current;
     setLoading(true);
     setError(null);
     try {
-      setBoard(await getLeaderboard(session.access_token));
+      const result = await getLeaderboard(session.access_token, category, time);
+      if (request === requestId.current) setBoard(result);
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not load leaderboard.",
-      );
+      if (request === requestId.current)
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load leaderboard.",
+        );
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
-  }, [session]);
+  }, [session, category, time]);
 
   useEffect(() => {
     void loadBoard();
   }, [loadBoard]);
+
+  useEffect(() => {
+    if (time !== "12h") return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [time]);
+  useEffect(() => {
+    if (time !== "12h" || !board?.resetsAt) return;
+    const id = window.setTimeout(
+      () => void loadBoard(),
+      Math.max(0, Date.parse(board.resetsAt) - Date.now()),
+    );
+    return () => window.clearTimeout(id);
+  }, [board?.resetsAt, loadBoard, time]);
+  const remaining = board?.resetsAt
+    ? Math.max(0, Date.parse(board.resetsAt) - now)
+    : 0;
+  const resetCountdown = [
+    Math.floor(remaining / 3600000),
+    Math.floor(remaining / 60000) % 60,
+    Math.floor(remaining / 1000) % 60,
+  ]
+    .map((value) => String(value).padStart(2, "0"))
+    .join(":");
+  const statisticHeading =
+    category === "overall"
+      ? time === "12h"
+        ? "XP EARNED"
+        : "LEVEL"
+      : category === "type-battle"
+        ? "BEST WPM"
+        : category === "cs-quiz"
+          ? "CORRECT ANSWERS"
+          : "PPM";
 
   const me = board?.me ?? null;
   const pinnedPlayer =
@@ -58,7 +103,48 @@ export function LeaderboardPage() {
 
         <header className="leaderboard-heading">
           <div>
-            <span className="leaderboard-eyebrow">Overall</span>
+            <div className="leaderboard-controls">
+              <label
+                className="leaderboard-sr-only"
+                htmlFor="leaderboard-category"
+              >
+                Category
+              </label>
+              <select
+                id="leaderboard-category"
+                className="leaderboard-select"
+                value={category}
+                onChange={(event) =>
+                  setCategory(event.target.value as typeof category)
+                }
+              >
+                <option value="overall">Overall</option>
+                <option value="type-battle">Type Battle</option>
+                <option value="cs-quiz">CS Quiz</option>
+                <option value="math-duel">Math Duel</option>
+              </select>
+              <div className="leaderboard-time-toggle" aria-label="Time filter">
+                <button
+                  type="button"
+                  aria-pressed={time === "all-time"}
+                  onClick={() => setTime("all-time")}
+                >
+                  All Time
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={time === "12h"}
+                  onClick={() => setTime("12h")}
+                >
+                  12H
+                </button>
+              </div>
+              {time === "12h" && (
+                <span className="leaderboard-reset">
+                  Resets in {resetCountdown}
+                </span>
+              )}
+            </div>
             <h1>
               {loading ? (
                 <span
@@ -92,12 +178,14 @@ export function LeaderboardPage() {
 
         <section
           aria-busy={loading}
-          aria-label="Overall rankings"
+          aria-label={`${category} rankings`}
           className="leaderboard-table"
         >
           {!loading && !error && board && board.top.length > 0 && (
             <LeaderboardRows
               entries={board.top}
+              category={category}
+              statisticHeading={statisticHeading}
               currentUsername={me?.inTop ? me.username : null}
             />
           )}
@@ -148,9 +236,13 @@ export function LeaderboardPage() {
 function LeaderboardRows({
   entries,
   currentUsername,
+  category,
+  statisticHeading,
 }: {
   entries: LeaderboardEntry[];
   currentUsername: string | null;
+  category: string;
+  statisticHeading: string;
 }) {
   return (
     <table
@@ -161,7 +253,7 @@ function LeaderboardRows({
         <tr className="leaderboard-table-heading">
           <th scope="col">Rank</th>
           <th scope="col">Player</th>
-          <th scope="col">Level</th>
+          <th scope="col">{statisticHeading}</th>
           <th scope="col">Domain</th>
           <th className="leaderboard-xp-heading" scope="col">
             XP
@@ -172,6 +264,8 @@ function LeaderboardRows({
         {entries.map((entry) => (
           <LeaderboardRow
             entry={entry}
+            category={category}
+            statisticHeading={statisticHeading}
             highlighted={currentUsername === entry.username}
             key={entry.rank}
           />
@@ -184,9 +278,13 @@ function LeaderboardRows({
 function LeaderboardRow({
   entry,
   highlighted,
+  category = "overall",
+  statisticHeading = "LEVEL",
 }: {
   entry: LeaderboardEntry;
   highlighted: boolean;
+  category?: string;
+  statisticHeading?: string;
 }) {
   const domain = DOMAINS.find((item) => item.id === entry.domain);
   const rankTone =
@@ -224,7 +322,11 @@ function LeaderboardRow({
           </span>
         </div>
       </td>
-      <td className="leaderboard-level">LVL {entry.level}</td>
+      <td className="leaderboard-level">
+        {category === "overall" && statisticHeading === "LEVEL"
+          ? `LVL ${entry.level}`
+          : `${entry.stat ?? 0}${statisticHeading === "XP EARNED" ? " XP" : statisticHeading === "BEST WPM" ? " WPM" : statisticHeading === "PPM" ? " PPM" : ""}`}
+      </td>
       <td className="leaderboard-domain">{domain?.name ?? entry.domain}</td>
       <td className="leaderboard-xp">{entry.xp.toLocaleString()}</td>
     </tr>

@@ -296,8 +296,13 @@ export function createSocketServer(
       if (!parsed) return;
       runAckAction(acknowledge, () =>
         serializeMembershipAction(identity.userId, async () => {
-          const code = socket.data.roomCode;
-          const snapshot = roomManager.leave(identity.userId, socket.id);
+          // The authenticated sender may disconnect while a prior join commits.
+          const code = roomManager.getRoomForUser(identity.userId)?.code;
+          const snapshot = roomManager.leave(
+            identity.userId,
+            socket.connected ? socket.id : undefined,
+            parsed.membership,
+          );
           if (code)
             await leaveUserSockets(io, roomManager, identity.userId, code);
           return { snapshot };
@@ -475,6 +480,7 @@ function publishRoomChange(io: LeapServer, change: RoomChange): void {
       socket.data.roomCode = undefined;
       if (change.closeReason !== "idle") {
         socket.emit(SOCKET_EVENTS.roomLeft, {
+          version: change.version,
           roomId: change.roomId,
           code: change.code,
         });
@@ -494,6 +500,7 @@ function publishRoomChange(io: LeapServer, change: RoomChange): void {
       });
     } else if (change.closeReason !== "idle") {
       socket.emit(SOCKET_EVENTS.roomLeft, {
+        version: change.version,
         roomId: change.roomId,
         code: change.code,
       });

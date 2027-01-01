@@ -14,6 +14,7 @@ export interface MatchSaveInput {
   durationSeconds: RoomCreatePayload["timerSeconds"];
   endReason: MatchEndReason;
   endedAt: string;
+  startedAt: string;
   playerCountAtStart: number;
   players: readonly GameResult[];
 }
@@ -185,6 +186,7 @@ function createRpcPayload(input: MatchSaveInput): Record<string, unknown> {
     duration_seconds: input.durationSeconds,
     end_reason: input.endReason,
     ended_at: input.endedAt,
+    started_at: input.startedAt,
     players: input.players.map((player) => {
       const xp = calculateXp({
         placement: player.placement,
@@ -197,6 +199,7 @@ function createRpcPayload(input: MatchSaveInput): Record<string, unknown> {
         user_id: player.userId,
         score: player.score,
         wpm: player.wpm === null ? null : Math.round(player.wpm),
+        correct_answers: player.correctAnswers ?? null,
         placement: player.placement,
         forfeited: player.forfeited,
         xp_with_bonus: xp.xpWithBonus,

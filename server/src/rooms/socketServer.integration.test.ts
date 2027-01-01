@@ -655,93 +655,125 @@ describe("Socket.IO room lifecycle integration", () => {
     expect(manager.hasConsistentMembership()).toBe(true);
   });
 
-  it("does not let a pending multi-socket join commit after that player leaves", async () => {
-    profiles.clear();
-    const users = [identity(108), identity(109)];
-    const codes = ["RACE23", "N2XT23"];
-    const manager = new RoomManager({ generateCode: () => codes.shift()! });
-    let blockedSocketId = "";
-    let markJoinStarted!: () => void;
-    let releaseJoin!: () => void;
-    const joinStarted = new Promise<void>((resolve) => {
-      markJoinStarted = resolve;
-    });
-    const joinGate = new Promise<void>((resolve) => {
-      releaseJoin = resolve;
-    });
-    const harness = await createSocketHarness(manager, users, {
-      joinSocketToRoom: async (socket, code) => {
-        if (socket.id === blockedSocketId) {
-          markJoinStarted();
-          await joinGate;
-        }
-        await socket.join(code);
-      },
-    });
-    httpServer = harness.httpServer;
-    handle = harness.handle;
-    const hostSocket = await connectClient(harness.url, users[0]);
-    const firstGuestSocket = await connectClient(harness.url, users[1]);
-    const secondGuestSocket = await connectClient(harness.url, users[1]);
-    clients.push(hostSocket, firstGuestSocket, secondGuestSocket);
-    blockedSocketId = firstGuestSocket.id ?? "";
-    const code = await createRoom(hostSocket, {
-      mode: "type-battle",
-      size: 2,
-      timerSeconds: 30,
-    });
+  it.each([false, true])(
+    "does not let a pending multi-socket join commit after that player leaves (disconnect=%s)",
+    async (disconnect) => {
+      profiles.clear();
+      const users = [identity(108), identity(109)];
+      const codes = ["RACE23", "N2XT23"];
+      const manager = new RoomManager({ generateCode: () => codes.shift()! });
+      let blockedSocketId = "";
+      let markJoinStarted!: () => void;
+      let releaseJoin!: () => void;
+      const joinStarted = new Promise<void>((resolve) => {
+        markJoinStarted = resolve;
+      });
+      const joinGate = new Promise<void>((resolve) => {
+        releaseJoin = resolve;
+      });
+      const harness = await createSocketHarness(manager, users, {
+        joinSocketToRoom: async (socket, code) => {
+          if (socket.id === blockedSocketId) {
+            markJoinStarted();
+            await joinGate;
+          }
+          await socket.join(code);
+        },
+      });
+      httpServer = harness.httpServer;
+      handle = harness.handle;
+      const hostSocket = await connectClient(harness.url, users[0]);
+      const firstGuestSocket = await connectClient(harness.url, users[1]);
+      const secondGuestSocket = await connectClient(harness.url, users[1]);
+      clients.push(hostSocket, firstGuestSocket, secondGuestSocket);
+      blockedSocketId = firstGuestSocket.id ?? "";
+      const code = await createRoom(hostSocket, {
+        mode: "type-battle",
+        size: 2,
+        timerSeconds: 30,
+      });
 
-    const joining = joinAcknowledgement(firstGuestSocket, code);
-    await joinStarted;
-    const hostAfterLeave = waitForEvent(
-      hostSocket,
-      SOCKET_EVENTS.roomState,
-      (payload) =>
-        isRoomState(payload) &&
-        payload.code === code &&
-        payload.players.length === 1,
-    );
-    let leaveAckReceived = false;
-    const leaving = leaveAcknowledgement(firstGuestSocket).then((ack) => {
-      leaveAckReceived = true;
-      return ack;
-    });
-    const syncing = syncAcknowledgement(firstGuestSocket);
-    const leaveFinishedBeforeJoin = await Promise.race([
-      Promise.all([leaving, syncing]).then(() => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 50)),
-    ]);
-    expect(leaveFinishedBeforeJoin).toBe(false);
-    releaseJoin();
-    const [joinAck, leaveAck, syncAck] = await Promise.all([
-      joining,
-      leaving,
-      syncing,
-    ]);
-    expect(leaveAckReceived).toBe(true);
+      const joining = joinAcknowledgement(firstGuestSocket, code);
+      await joinStarted;
+      const hostAfterLeave = waitForEvent(
+        hostSocket,
+        SOCKET_EVENTS.roomState,
+        (payload) =>
+          isRoomState(payload) &&
+          payload.code === code &&
+          payload.players.length === 1,
+      );
+      let leaveAckReceived = false;
+      if (disconnect) {
+        const leavingTab = await connectClient(harness.url, users[1]);
+        clients.push(leavingTab);
+        const sender = handle.io.sockets.sockets.get(leavingTab.id!);
+        if (!sender) throw new Error("Missing second tab");
+        const disconnected = new Promise<void>((resolve) =>
+          sender.once("disconnect", () => resolve()),
+        );
+        const received = new Promise<void>((resolve) =>
+          sender.once(SOCKET_EVENTS.roomLeave, () => resolve()),
+        );
+        leavingTab.emit(SOCKET_EVENTS.roomLeave, {});
+        await received;
+        leavingTab.disconnect();
+        await disconnected;
+        const synced = syncAcknowledgement(firstGuestSocket);
+        releaseJoin();
+        expect(await joining).toMatchObject({ ok: true });
+        expect(await synced).toEqual({ ok: true, snapshot: null });
+        await hostAfterLeave;
+        const reconnected = await connectClient(harness.url, users[1]);
+        clients.push(reconnected);
+        expect(await syncAcknowledgement(reconnected)).toEqual({
+          ok: true,
+          snapshot: null,
+        });
+        expect(serverSocketHasRoom(handle, firstGuestSocket, code)).toBe(false);
+        return;
+      }
+      const leaving = leaveAcknowledgement(firstGuestSocket).then((ack) => {
+        leaveAckReceived = true;
+        return ack;
+      });
+      const syncing = syncAcknowledgement(firstGuestSocket);
+      const leaveFinishedBeforeJoin = await Promise.race([
+        Promise.all([leaving, syncing]).then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 50)),
+      ]);
+      expect(leaveFinishedBeforeJoin).toBe(false);
+      releaseJoin();
+      const [joinAck, leaveAck, syncAck] = await Promise.all([
+        joining,
+        leaving,
+        syncing,
+      ]);
+      expect(leaveAckReceived).toBe(true);
 
-    expect(joinAck).toMatchObject({ ok: true, snapshot: { code } });
-    expect(leaveAck).toMatchObject({
-      ok: true,
-      snapshot: { code, players: [{ userId: users[0].userId }] },
-    });
-    expect(syncAck).toEqual({ ok: true, snapshot: null });
-    await hostAfterLeave;
-    expect(manager.getRoomForUser(users[1].userId)).toBeNull();
-    expect(
-      manager.getRoom(code)?.players.map((player) => player.userId),
-    ).toEqual([users[0].userId]);
-    expect(serverSocketHasRoom(handle, firstGuestSocket, code)).toBe(false);
-    expect(serverSocketHasRoom(handle, secondGuestSocket, code)).toBe(false);
-    expect(manager.hasConsistentMembership()).toBe(true);
+      expect(joinAck).toMatchObject({ ok: true, snapshot: { code } });
+      expect(leaveAck).toMatchObject({
+        ok: true,
+        snapshot: { code, players: [{ userId: users[0].userId }] },
+      });
+      expect(syncAck).toEqual({ ok: true, snapshot: null });
+      await hostAfterLeave;
+      expect(manager.getRoomForUser(users[1].userId)).toBeNull();
+      expect(
+        manager.getRoom(code)?.players.map((player) => player.userId),
+      ).toEqual([users[0].userId]);
+      expect(serverSocketHasRoom(handle, firstGuestSocket, code)).toBe(false);
+      expect(serverSocketHasRoom(handle, secondGuestSocket, code)).toBe(false);
+      expect(manager.hasConsistentMembership()).toBe(true);
 
-    const retry = await createRoomAcknowledgement(firstGuestSocket, {
-      mode: "type-battle",
-      size: 2,
-      timerSeconds: 30,
-    });
-    expect(retry).toMatchObject({ ok: true, code: "N2XT23" });
-  });
+      const retry = await createRoomAcknowledgement(firstGuestSocket, {
+        mode: "type-battle",
+        size: 2,
+        timerSeconds: 30,
+      });
+      expect(retry).toMatchObject({ ok: true, code: "N2XT23" });
+    },
+  );
 
   it("serializes concurrent create requests from the same user while socket joining is pending", async () => {
     profiles.clear();

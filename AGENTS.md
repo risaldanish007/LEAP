@@ -57,7 +57,7 @@ All game rules, constants, and the XP formula are in `docs/GAME_RULES.md`. The a
 Only build the current phase. Do not start the next phase until the owner confirms the current one works on the deployed site.
 
 1. **Phase 1 (current):** monorepo skeleton, auth + domain picker, rooms and lobby, Type Battle, XP and levels, global leaderboard, deployment. Then CS Quiz.
-2. **Phase 2:** Math Duel, domain leaderboard, titles
+2. **Phase 2:** domain leaderboard, titles (Math Duel game and its leaderboard are owner-approved and deployed)
 3. **Phase 3:** friends list and friends leaderboard, badges
 4. **Phase 4:** Code Battle (Judge0 + AI tiebreaker)
 

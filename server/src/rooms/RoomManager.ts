@@ -43,6 +43,7 @@ export interface RoomIdentity {
 interface RoomMember extends Omit<RoomPlayer, "isHost" | "connected"> {
   sockets: Set<string>;
   joinedAt: number;
+  joinedVersion: number;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -394,6 +395,7 @@ export class RoomManager {
         }
         settled = true;
         releaseReservation();
+        member.joinedVersion = room.version + 1;
         room.players.push(member);
         this.roomByUser.set(identity.userId, code);
         room.notice = null;
@@ -416,10 +418,24 @@ export class RoomManager {
   }
 
   /** Explicit leave is idempotent and removes the user's whole room seat. */
-  leave(userId: string, socketId?: string): RoomState | null {
+  leave(
+    userId: string,
+    socketId?: string,
+    membership?: Pick<RoomState, "roomId" | "version">,
+  ): RoomState | null {
     const room = this.getManagedRoomForUser(userId);
     const member = room?.players.find((player) => player.userId === userId);
     if (!room || !member) return null;
+    if (
+      membership &&
+      (membership.roomId !== room.roomId ||
+        membership.version < member.joinedVersion)
+    ) {
+      throw new RoomManagerError(
+        "NOT_IN_ROOM",
+        "That room membership has ended.",
+      );
+    }
     if (socketId && this.userBySocket.get(socketId) !== userId) {
       throw new RoomManagerError("NOT_IN_ROOM", "You are not in this room.");
     }
@@ -502,6 +518,7 @@ export class RoomManager {
     const roomId = room.roomId;
     let finalized = false;
     let game: Game | null = null;
+    let matchStartedAt = this.now() + GAME_COUNTDOWN_SECONDS * 1000;
     let initializing = true;
     const pendingInitializationEvents: Array<() => void> = [];
     const runAfterInitialization = (callback: () => void) => {
@@ -574,6 +591,7 @@ export class RoomManager {
             durationSeconds: room.timerSeconds,
             endReason: endReason satisfies MatchEndReason,
             endedAt: new Date(this.now()).toISOString(),
+            startedAt: new Date(matchStartedAt).toISOString(),
             playerCountAtStart: playersAtStart.length,
             players: participantSnapshot,
           });
@@ -603,6 +621,7 @@ export class RoomManager {
     try {
       game = this.gameFactory(room.mode, events);
       const startsAt = this.now() + GAME_COUNTDOWN_SECONDS * 1000;
+      matchStartedAt = startsAt;
       game.start(playersAtStart, { timerSeconds: room.timerSeconds }, startsAt);
       gameTimer = setInterval(() => {
         if (!game || !this.isCurrentGame(room, game, roomId)) return;
@@ -1199,6 +1218,7 @@ export class RoomManager {
       forfeited: false,
       sockets,
       joinedAt,
+      joinedVersion: 1,
       disconnectTimer: null,
     };
   }

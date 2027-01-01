@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { LeaderboardEntry, LeaderboardResponse } from "@leap/shared";
 
@@ -41,7 +48,13 @@ function response(
   top: LeaderboardEntry[],
   me: LeaderboardResponse["me"],
 ): LeaderboardResponse {
-  return { top, me };
+  return {
+    top,
+    me,
+    category: "overall",
+    timeFilter: "all-time",
+    resetsAt: null,
+  };
 }
 
 function renderPage() {
@@ -76,7 +89,11 @@ describe("LeaderboardPage", () => {
     expect(document.querySelectorAll(".leaderboard-skeleton-row")).toHaveLength(
       8,
     );
-    expect(getLeaderboardMock).toHaveBeenCalledWith("leaderboard-test-token");
+    expect(getLeaderboardMock).toHaveBeenCalledWith(
+      "leaderboard-test-token",
+      "overall",
+      "all-time",
+    );
 
     const first = entry(1, "TOP_PLAYER", {
       domain: "mern",
@@ -121,6 +138,32 @@ describe("LeaderboardPage", () => {
 
     expect(await screen.findByText("Nobody is ranked yet.")).toBeTruthy();
     expect(screen.getByText("Play a match to get ranked.")).toBeTruthy();
+  });
+
+  it("requests category and time selections and renders the selected statistic", async () => {
+    const player = entry(1, "FAST_PLAYER", { stat: 72 });
+    getLeaderboardMock.mockResolvedValue(response([player], null));
+    renderPage();
+    await screen.findByRole("link", { name: "FAST_PLAYER" });
+    fireEvent.change(screen.getByLabelText("Category"), {
+      target: { value: "type-battle" },
+    });
+    await waitFor(() =>
+      expect(getLeaderboardMock).toHaveBeenLastCalledWith(
+        "leaderboard-test-token",
+        "type-battle",
+        "all-time",
+      ),
+    );
+    expect(screen.getByText("72 WPM")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "12H" }));
+    await waitFor(() =>
+      expect(getLeaderboardMock).toHaveBeenLastCalledWith(
+        "leaderboard-test-token",
+        "type-battle",
+        "12h",
+      ),
+    );
   });
 
   it("shows the API error and can retry successfully", async () => {
