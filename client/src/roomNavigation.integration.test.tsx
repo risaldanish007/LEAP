@@ -102,8 +102,8 @@ class FakeSocket {
     });
   }
 
-  emitFromServer(event: string, payload: unknown): void {
-    this.emitLocal(event, payload);
+  emitFromServer(event: string, payload: unknown, matchId?: string): void {
+    this.emitLocal(event, payload, matchId);
   }
 
   private emitLocal(event: string, ...args: unknown[]): void {
@@ -581,6 +581,89 @@ describe("rendered room navigation", () => {
       screen.getByText("You were removed from the room by the host"),
     ).toBeTruthy();
   });
+
+  it("limits the host selector by room capacity and sends no quiz duration", async () => {
+    const socket = openAt("/room/ABC234", { ...roomWithGuest(2), size: 4 });
+    const button = await screen.findByRole("button", { name: "Change Game" });
+    const dialog = document.querySelector("dialog")!;
+    dialog.showModal = () => dialog.setAttribute("open", "");
+    dialog.close = () => dialog.removeAttribute("open");
+    fireEvent.click(button);
+    expect(
+      screen.getByRole("button", { name: "Math Duel" }).matches(":disabled"),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "CS Quiz" }));
+    expect(
+      screen.getByRole("button", { name: "60s" }).matches(":disabled"),
+    ).toBe(true);
+    const action = vi.spyOn(socket, "emitWithAck").mockResolvedValueOnce({
+      ok: true,
+      snapshot: {
+        ...roomWithGuest(3),
+        size: 4,
+        mode: "cs-quiz",
+        timerSeconds: null,
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(dialog.open).toBe(false));
+    expect(action).toHaveBeenCalledWith(SOCKET_EVENTS.roomChangeGame, {
+      roomId: room().roomId,
+      version: 2,
+      mode: "cs-quiz",
+      timerSeconds: null,
+    });
+  });
+
+  it.each([true, false])(
+    "returns from results on a host game change and ignores late results (host %s)",
+    async (host) => {
+      const original = roomWithGuest(1);
+      const players = original.players.map((player, i) => ({
+        ...player,
+        isHost: i === (host ? 0 : 1),
+      }));
+      const state = {
+        ...original,
+        players,
+        hostId: players[host ? 0 : 1].userId,
+        matchId: "old",
+      };
+      const socket = openAt("/room/ABC234/game", {
+        ...state,
+        status: "results",
+      });
+      await expectPath("/room/ABC234/game");
+      const end = { xpSaved: false, results: [] };
+      act(() => socket.emitFromServer(SOCKET_EVENTS.gameEnd, end, "old"));
+      await screen.findByRole("heading", { name: "Results" });
+      expect(!!screen.queryByRole("button", { name: "Change Game" })).toBe(
+        host,
+      );
+      expect(
+        screen.getByRole("button", {
+          name: host ? "Rematch" : "Back to lobby",
+        }),
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Leave Room" })).toBeTruthy();
+      act(() =>
+        socket.emitFromServer(SOCKET_EVENTS.roomState, {
+          ...state,
+          version: 2,
+          matchId: undefined,
+          mode: "math-duel",
+          status: "lobby",
+        }),
+      );
+      await expectPath("/room/ABC234");
+      act(() => socket.emitFromServer(SOCKET_EVENTS.gameEnd, end, "old"));
+      await expectPath("/room/ABC234");
+      expect(screen.queryByRole("heading", { name: "Results" })).toBeNull();
+      expect(!!screen.queryByRole("button", { name: "Change Game" })).toBe(
+        host,
+      );
+    },
+  );
 
   it("keeps natural match completion on the actual game results route", async () => {
     const socket = openAt("/room/ABC234/game", room("ABC234", "playing"));

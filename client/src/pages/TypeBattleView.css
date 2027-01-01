@@ -190,8 +190,10 @@
 }
 
 .type-battle-stream {
-  width: 100%;
-  min-height: clamp(11rem, 30vh, 17rem);
+  width: min(100vw - 3rem, 72rem);
+  height: 3lh;
+  flex: none;
+  overflow: clip;
   color: #52525b;
   font-size: clamp(1.25rem, 3.3vw, 1.75rem);
   letter-spacing: 0.02em;
@@ -199,6 +201,25 @@
   overflow-wrap: anywhere;
   text-align: center;
   user-select: none;
+}
+
+.type-battle-lines {
+  padding-inline: 3px;
+}
+
+.type-battle-lines[data-shifting] {
+  transition: transform 180ms ease-out;
+}
+
+.type-battle-word {
+  display: inline-block;
+  max-width: 100%;
+  white-space: break-spaces;
+  vertical-align: top;
+}
+
+html[data-reduce-motion] .type-battle-lines {
+  transition: none;
 }
 
 .type-battle-stream:focus-visible {
@@ -232,6 +253,10 @@
   height: 76%;
   background: #bef264;
   animation: type-battle-caret-blink 900ms steps(1, end) infinite;
+}
+
+.type-battle-caret.is-trailing {
+  left: 100%;
 }
 
 .type-battle-waiting {
@@ -335,7 +360,7 @@
   }
 
   .type-battle-stream {
-    min-height: 12rem;
+    width: 100%;
     font-size: 1.15rem;
     line-height: 1.8;
   }

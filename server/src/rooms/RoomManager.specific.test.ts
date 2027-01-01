@@ -107,7 +107,7 @@ describe("specific room lifecycle coverage", () => {
     const provider = source("../../../client/src/socket/SocketProvider.tsx");
     expect(provider).toContain('socket.auth = { token: accessToken ?? "" }');
     expect(provider).toContain(
-      "[hasProfile, userId, clearGameState, recordRoomEvent]",
+      "[hasProfile, userId, clearGameState, recordRoomEvent, dispatchRoom]",
     );
     expect(provider).not.toContain("[hasProfile, userId, accessToken");
   });

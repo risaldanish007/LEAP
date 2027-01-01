@@ -76,7 +76,10 @@ export function MathDuelView() {
     try {
       const outcome = await runRoomAction(
         socket,
-        (ms) => socket.timeout(ms).emitWithAck(SOCKET_EVENTS.roomRematch, {}),
+        (ms) =>
+          socket
+            .timeout(ms)
+            .emitWithAck(SOCKET_EVENTS.roomRematch, { matchId: room.matchId }),
         (ms) => socket.timeout(ms).emitWithAck(SOCKET_EVENTS.roomSync),
         { type: "rematch", userId, roomId: room.roomId },
       );
@@ -85,11 +88,11 @@ export function MathDuelView() {
         setActionError(outcome.message);
       } else if (outcome.kind === "recovered") {
         acceptRoomSnapshot(outcome.snapshot);
-        clearGameEnd();
+        clearGameEnd(room.matchId);
       } else if (!outcome.result.ok) setActionError(outcome.result.message);
       else {
         acceptRoomSnapshot(outcome.result.snapshot);
-        clearGameEnd();
+        clearGameEnd(room.matchId);
       }
     } catch (error) {
       setActionError(

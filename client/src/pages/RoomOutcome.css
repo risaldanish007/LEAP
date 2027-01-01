@@ -1,0 +1,218 @@
+.room-outcome {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  background: #000;
+  color: #f4f4f5;
+  font-family: "Sora", system-ui, sans-serif;
+  padding: clamp(1.25rem, 4vh, 3rem) 1rem;
+}
+.room-outcome h1 {
+  font-size: clamp(2rem, 4vw, 3rem);
+  font-weight: 700;
+  letter-spacing: -0.055em;
+  line-height: 1.12;
+  text-wrap: balance;
+}
+.match-report {
+  width: min(100%, 52rem);
+  font-variant-numeric: tabular-nums;
+}
+.room-outcome .outcome-label,
+.match-rank,
+.match-xp {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+}
+.room-outcome .outcome-label {
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #a1a1aa;
+}
+.match-rankings {
+  margin-top: clamp(1rem, 3vh, 2rem);
+}
+.match-rankings li {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) auto 6.5rem;
+  align-items: center;
+  gap: 0.35rem 1rem;
+  padding: clamp(0.6rem, 1.5vh, 1rem) 1rem;
+  border-bottom: 1px solid #202023;
+}
+.match-rankings li:not(:has(.match-xp)) {
+  grid-template-columns: 2rem minmax(0, 1fr) auto;
+}
+.match-rankings .is-winner {
+  padding-block: clamp(1rem, 2.5vh, 1.6rem);
+  border: 1px solid #bef26440;
+  border-radius: 1rem;
+  background: linear-gradient(110deg, #151d0a, #0b0e08 70%);
+}
+.match-rank {
+  display: grid;
+  place-items: center;
+  color: #a1a1aa;
+  font-size: 0.875rem;
+}
+.is-winner .match-rank,
+.is-winner .match-player > .outcome-label,
+.match-xp {
+  color: #bef264;
+}
+.match-player strong,
+.match-score strong {
+  font-weight: 600;
+}
+.is-winner .match-player strong {
+  font-size: clamp(1.25rem, 2.3vw, 1.75rem);
+  letter-spacing: -0.035em;
+}
+.match-score,
+.match-xp {
+  text-align: right;
+  white-space: nowrap;
+}
+.match-score {
+  display: grid;
+  font-size: 0.95rem;
+}
+.match-score span,
+.match-math {
+  color: #a1a1aa;
+  font-size: 0.75rem;
+}
+.match-xp {
+  font-size: 1rem;
+}
+.match-math {
+  grid-column: 2/-1;
+  line-height: 1.7;
+}
+.match-progress {
+  padding: 1.1rem 1rem;
+  background: #0c0c0e;
+  border-radius: 0 0 0.85rem 0.85rem;
+}
+.match-actions,
+.room-departure nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: clamp(1.25rem, 3.5vh, 2rem);
+}
+.room-outcome .outcome-action,
+.match-actions > .lobby-copy-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 3rem;
+  padding: 0.75rem 1.2rem;
+  border: 1px solid #29292d;
+  border-radius: 0.8rem;
+  background: #0c0c0e;
+  color: #e4e4e7;
+  font:
+    600 0.875rem/1.3 "Sora",
+    system-ui,
+    sans-serif;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+  transition:
+    background-color 0.18s,
+    border-color 0.18s,
+    color 0.18s;
+}
+.room-outcome .outcome-action.is-primary {
+  background: #bef264;
+  border-color: #bef264;
+  color: #0a0b08;
+}
+.match-actions .match-leave {
+  margin-left: auto;
+  background: transparent;
+  color: #bcbcc2;
+}
+.room-outcome .outcome-action:not(:disabled):hover,
+.match-actions > .lobby-copy-button:not(:disabled):hover {
+  border-color: #bef26480;
+  color: #bef264;
+}
+.room-outcome .is-primary:not(:disabled):hover {
+  background: #d1fa8c;
+  color: black;
+}
+.room-outcome :is(.outcome-action, .lobby-copy-button):focus-visible {
+  outline: 2px solid #bef264;
+  outline-offset: 4px;
+}
+.room-outcome :is(.outcome-action, .lobby-copy-button):disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.room-departure {
+  width: min(100%, 36rem);
+  text-align: center;
+}
+.room-departure h1 {
+  font-size: clamp(2rem, 4vw, 2.65rem);
+}
+.room-departure nav {
+  justify-content: center;
+}
+@media (max-width: 640px) {
+  .match-rankings li,
+  .match-rankings li:not(:has(.match-xp)) {
+    grid-template-columns: 1.4rem minmax(0, 1fr) auto;
+    column-gap: 0.6rem;
+    padding-inline: 0.6rem;
+  }
+  .match-player {
+    grid-row: 1/3;
+    grid-column: 2;
+  }
+  .match-rank {
+    grid-row: 1/3;
+  }
+  .match-score {
+    grid-column: 3;
+    grid-row: 1/3;
+    font-size: 0.82rem;
+  }
+  .match-score:has(+ .match-xp) {
+    grid-row: 1;
+  }
+  .match-xp {
+    grid-column: 3;
+    grid-row: 2;
+    font-size: 0.85rem;
+  }
+  .match-math {
+    grid-column: 1/-1;
+    margin-top: 0.4rem;
+  }
+  .match-actions > button,
+  .room-departure nav a {
+    flex: 1 1 auto;
+  }
+  .match-actions .is-primary,
+  .room-departure .is-primary {
+    flex-basis: 100%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion])
+    .room-outcome
+    > :is(.match-report, .room-departure) {
+    animation: outcome-enter 0.32s ease-out;
+  }
+}
+@keyframes outcome-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}

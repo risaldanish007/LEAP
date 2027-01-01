@@ -396,46 +396,6 @@ export function ProfilePage() {
         </div>
       </section>
 
-      {isOwner && badgeData && (
-        <section className="mt-8" aria-label="Math Duel badges">
-          <h2 className="text-lg font-semibold text-white">Math Duel badges</h2>
-          <div className="mt-4 grid grid-cols-2 gap-4 lg:grid-cols-3">
-            {BADGES.filter((badge) => badge.mode === "math-duel").map(
-              (badge) => {
-                const earned = earnedIds.has(badge.id);
-                const wins = badgeData.stats.winsByMode["math-duel"] ?? 0;
-                return (
-                  <article
-                    key={badge.id}
-                    className="rounded-xl border border-white/10 p-4"
-                  >
-                    <img
-                      src={`/LEAP_ASSETS/badges/${badge.id}.png`}
-                      alt=""
-                      width={64}
-                      height={64}
-                      className={earned ? "" : "grayscale opacity-40"}
-                    />
-                    <h3 className="mt-2 text-sm font-semibold">{badge.name}</h3>
-                    <p className="text-xs text-zinc-400">
-                      {earned
-                        ? "Unlocked"
-                        : `${Math.min(wins, badge.threshold)} / ${badge.threshold} wins`}
-                    </p>
-                    <progress
-                      className="mt-2 h-1 w-full accent-lime-300"
-                      aria-label={`${badge.name} wins`}
-                      max={badge.threshold}
-                      value={Math.min(wins, badge.threshold)}
-                    />
-                  </article>
-                );
-              },
-            )}
-          </div>
-        </section>
-      )}
-
       {editing && isOwner && (
         <div
           className="profile-editor-backdrop"

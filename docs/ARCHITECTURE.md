@@ -31,7 +31,8 @@ Browser (React, hosted on Vercel)
 3. Host emits `room:start`. The server requires at least 2 seated, connected players, moves the room to `countdown`, and sends `game:countdown` with the server start time. Repeated starts return `WRONG_STATE`. Leaving during countdown cancels it if fewer than 2 seats remain.
 4. The room manager runs the selected mode through the generic `Game` interface. Type Battle sends a private seeded word stream to each player. CS Quiz broadcasts one question at a time and keeps answers server-side until a round ends.
 5. At the selected duration or after a default win, the server freezes the final player snapshot and calls `award_match_results`. It waits for up to three RPC attempts (about five seconds total) before emitting `game:end`; failed saves still end the match with `xpSaved: false` and no XP totals.
-6. Each remaining player may emit `room:rematch`; results are retained per player until that player rematches or a new match starts.
+6. Each remaining player may emit `room:rematch`. Results are retained per player until that player rematches, the host changes settings, or a new match starts. The host sends `room:changeGame` with `roomId`, `version`, `mode` and `timerSeconds`. Start sends the same room revision in `expected`. Only the first competing request can use a given revision. Changing settings clears retained results for everyone and leaves the room in the lobby.
+   Room snapshots carry the current match ID through results and individual rematches. Game packets include that ID as their second Socket.IO argument. Progress, answers and rematch requests include it in their payloads so late messages from an earlier game can be ignored.
 7. Explicit leave, kick, disconnect-grace expiry, and idle cleanup share one seat-removal function. It removes the player from the snapshot and user lookup, passes host according to [`ROOMS.md`](ROOMS.md), forfeits a mid-match leaver, and closes an empty room after clearing timers. Explicit leave evicts all sockets for that user's seat. Closed codes remain unavailable for 10 minutes.
 8. The host may emit `room:kick` for another member while the room is in the lobby. The removed user receives `room:kicked`, is banned from that room until it closes, and cannot reclaim the seat. A closed room sends `room:closed` to its current sockets; an explicit leaver receives `room:left` so the client clears its local room state.
 
@@ -66,6 +67,7 @@ Defined once in `shared/events.ts` with Zod schemas. Room actions use `{ ok: tru
 | `room:leave`    | Leave the room immediately; during a match this forfeits the player and evicts the user's other tabs |
 | `room:kick`     | Host removes another lobby member (`{ userId }`)                                                     |
 | `room:start`    | Host starts the match                                                                                |
+| `room:changeGame` | Host submits the current room ID, version, mode and timer. The server validates against the fixed capacity and broadcasts the updated lobby, dismissing retained results. |
 | `room:rematch`  | Return to lobby after results                                                                        |
 | `room:sync`     | Get the current snapshot after connect or reconnect                                                  |
 | `game:progress` | Type Battle typing update                                                                            |

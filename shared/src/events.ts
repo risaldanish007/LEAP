@@ -18,6 +18,7 @@ export const SOCKET_EVENTS = {
   roomKicked: "room:kicked",
   roomClosed: "room:closed",
   roomStart: "room:start",
+  roomChangeGame: "room:changeGame",
   roomRematch: "room:rematch",
   roomState: "room:state",
   roomSync: "room:sync",
@@ -93,11 +94,39 @@ export const roomLeaveSchema = z
   })
   .strict();
 export const roomKickSchema = z.object({ userId: z.string().uuid() }).strict();
-export const roomStartSchema = z.object({}).strict();
-export const roomRematchSchema = z.object({}).strict();
+const roomRevision = z
+  .object({
+    roomId: z.string().uuid(),
+    version: z.number().int().positive(),
+  })
+  .strict();
+const gameModeSchema = z.enum(
+  GAME_MODES.map(({ id }) => id) as [
+    (typeof GAME_MODES)[number]["id"],
+    ...(typeof GAME_MODES)[number]["id"][],
+  ],
+);
+export const roomChangeGameSchema = roomRevision
+  .extend({
+    mode: gameModeSchema,
+    timerSeconds: timerSchema.nullable(),
+  })
+  .refine(
+    ({ mode, timerSeconds }) =>
+      (mode === "cs-quiz") === (timerSeconds === null),
+    "Invalid duration for this game.",
+  );
+export type RoomChangeGamePayload = z.infer<typeof roomChangeGameSchema>;
+export const roomStartSchema = z
+  .object({ expected: roomRevision.optional() })
+  .strict();
+export const roomRematchSchema = z
+  .object({ matchId: z.string().uuid().optional() })
+  .strict();
 export const gameProgressRequestSchema = z
   .object({
     correctChars: z.number().int().min(0),
+    matchId: z.string().uuid().optional(),
   })
   .strict();
 export const gameCountdownSchema = z
@@ -185,6 +214,7 @@ export const gameQuestionSchema = z
   .strict();
 export const gameAnswerSchema = z
   .object({
+    matchId: z.string().uuid().optional(),
     text: z
       .string()
       .min(1)
@@ -288,15 +318,11 @@ export const roomPlayerSchema = z.object({
 
 export const roomStateSchema = z.object({
   roomId: z.string().uuid(),
+  matchId: z.string().optional(),
   version: z.number().int().min(1),
   code: z.string().regex(ROOM_CODE_PATTERN),
   hostId: z.string().uuid(),
-  mode: z.enum(
-    GAME_MODES.map((mode) => mode.id) as [
-      (typeof GAME_MODES)[number]["id"],
-      ...(typeof GAME_MODES)[number]["id"][],
-    ],
-  ),
+  mode: gameModeSchema,
   size: roomSizeSchema,
   timerSeconds: timerSchema.nullable(),
   status: z.enum(["lobby", "countdown", "playing", "results"]),
@@ -375,11 +401,15 @@ export interface ClientToServerEvents {
     acknowledge?: (result: RoomActionAck<{ snapshot: RoomState }>) => void,
   ) => void;
   "room:start": (
-    payload: Record<string, never>,
+    payload: z.infer<typeof roomStartSchema>,
+    acknowledge?: (result: RoomActionAck<{ snapshot: RoomState }>) => void,
+  ) => void;
+  "room:changeGame": (
+    payload: RoomChangeGamePayload,
     acknowledge?: (result: RoomActionAck<{ snapshot: RoomState }>) => void,
   ) => void;
   "room:rematch": (
-    payload: Record<string, never>,
+    payload: z.infer<typeof roomRematchSchema>,
     acknowledge?: (result: RoomActionAck<{ snapshot: RoomState }>) => void,
   ) => void;
   "room:sync": (
@@ -405,14 +435,14 @@ export interface ServerToClientEvents {
   }) => void;
   "room:closed": (payload: z.infer<typeof roomClosedSchema>) => void;
   error: (error: SocketError) => void;
-  "game:countdown": (payload: GameCountdown) => void;
-  "game:text": (payload: GameText) => void;
-  "game:progress": (payload: GameProgress) => void;
-  "game:end": (payload: GameEnd) => void;
-  "game:question": (payload: GameQuestion) => void;
-  "game:answerResult": (payload: GameAnswerResult) => void;
-  "game:round": (payload: GameRound) => void;
-  "game:scores": (payload: GameScores) => void;
-  "game:problem": (payload: GameProblem) => void;
-  "game:mathResult": (payload: GameMathResult) => void;
+  "game:countdown": (payload: GameCountdown, matchId?: string) => void;
+  "game:text": (payload: GameText, matchId?: string) => void;
+  "game:progress": (payload: GameProgress, matchId?: string) => void;
+  "game:end": (payload: GameEnd, matchId?: string) => void;
+  "game:question": (payload: GameQuestion, matchId?: string) => void;
+  "game:answerResult": (payload: GameAnswerResult, matchId?: string) => void;
+  "game:round": (payload: GameRound, matchId?: string) => void;
+  "game:scores": (payload: GameScores, matchId?: string) => void;
+  "game:problem": (payload: GameProblem, matchId?: string) => void;
+  "game:mathResult": (payload: GameMathResult, matchId?: string) => void;
 }

@@ -1,6 +1,7 @@
 import type {
   RoomActionAck as SharedRoomActionAck,
   RoomState,
+  RoomChangeGamePayload,
 } from "@leap/shared";
 
 export const ROOM_ACTION_ACK_TIMEOUT_MS = 10_000;
@@ -10,6 +11,7 @@ export type RoomActionExpectation =
   | { type: "create"; userId: string }
   | { type: "join"; userId: string; code: string }
   | { type: "start"; userId: string; roomId: string }
+  | { type: "changeGame"; userId: string; settings: RoomChangeGamePayload }
   | {
       type: "kick";
       userId: string;
@@ -171,6 +173,18 @@ export function roomActionApplied(
           snapshot.status === "playing" ||
           snapshot.status === "results")
       );
+    case "changeGame": {
+      const { roomId, version, mode, timerSeconds } = expectation.settings;
+      return (
+        memberPresent &&
+        snapshot.roomId === roomId &&
+        snapshot.version > version &&
+        snapshot.status === "lobby" &&
+        !snapshot.matchId &&
+        snapshot.mode === mode &&
+        snapshot.timerSeconds === timerSeconds
+      );
+    }
     case "kick":
       return (
         snapshot.roomId === expectation.roomId &&

@@ -8,7 +8,7 @@ The source of truth for how rooms behave in LEAP (2, 4, and 6 player rooms). If 
 
 - Capacity: 2, 4, or 6 for Type Battle/CS Quiz; Math Duel is strictly 2. Held (reconnecting) seats count toward capacity. Math Duel uses the same 30/60/120-second duration options as Type Battle.
 - Status: `lobby -> countdown -> playing -> results -> lobby`, plus `countdown -> lobby` on cancel. Nothing else.
-- Settings (mode, size, timer) are fixed when the room is created. To change them, make a new room.
+- Capacity is fixed at creation. The current host may change mode and timer in the lobby or after results are finalized. Change Game returns everyone to the lobby without starting a match. Math Duel requires capacity 2. CS Quiz has no duration.
 - A member has: userId, username, level, domain, joinOrder, host flag, `connected` or `reconnecting`, and in a match a `forfeited` flag.
 - A user can have several sockets (tabs). The user is `connected` while at least one socket is alive.
 - Every room has an internal `roomId` (uuid) and a `version` (integer starting at 1, increased by 1 on every change to the room). The invite `code` is separate.
@@ -39,7 +39,7 @@ Every client action receives an acknowledgement: `{ ok: true, ... }` or `{ ok: f
 
 ## 4. Events
 
-Client to server (all validated with Zod, all acknowledged): `room:create`, `room:join`, `room:leave`, `room:kick`, `room:start`, `room:rematch`, `room:sync` (returns the current snapshot, or `null` if the user has no seat).
+Client to server (all validated with Zod, all acknowledged): `room:create`, `room:join`, `room:leave`, `room:kick`, `room:start`, `room:changeGame`, `room:rematch`, `room:sync` (returns the current snapshot, or `null` if the user has no seat).
 
 Server to client: `room:state` (full snapshot with `roomId` and `version`), `room:left`, `room:kicked`, `room:closed { reason }` (`empty`, `idle`, `ended`), plus the existing game events.
 

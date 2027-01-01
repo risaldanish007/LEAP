@@ -13,6 +13,8 @@ import {
   ROOM_JOIN_LIMIT,
   ROOM_SIZES,
   roomCreateSchema,
+  roomChangeGameSchema,
+  type RoomChangeGamePayload,
   type DomainId,
   type GameEnd,
   type MatchEndReason,
@@ -49,6 +51,7 @@ interface RoomMember extends Omit<RoomPlayer, "isHost" | "connected"> {
 
 interface ManagedRoom {
   roomId: string;
+  matchId?: string;
   version: number;
   code: string;
   hostId: string;
@@ -473,8 +476,69 @@ export class RoomManager {
     return state;
   }
 
-  start(userId: string): RoomState {
+  private checkRevision(
+    room: ManagedRoom,
+    expected: Pick<RoomState, "roomId" | "version">,
+  ) {
+    if (room.roomId !== expected.roomId || room.version !== expected.version)
+      throw new RoomManagerError(
+        "WRONG_STATE",
+        "The room changed. Review the latest settings and try again.",
+      );
+  }
+
+  changeGame(userId: string, payload: RoomChangeGamePayload): RoomState {
     const room = this.getRoomForUserOrThrow(userId);
+    this.requireHost(room, userId);
+    // The room remains in playing until the match finalizer publishes results.
+    if (room.status !== "lobby" && room.status !== "results")
+      throw new RoomManagerError(
+        "WRONG_STATE",
+        "Wait for the match to finish before changing games.",
+      );
+    const parsed = roomChangeGameSchema.safeParse(payload);
+    if (!parsed.success)
+      throw new RoomManagerError("INVALID", "Invalid game settings.");
+    this.checkRevision(room, parsed.data);
+    const { mode, timerSeconds } = parsed.data;
+    const options = roomCreateSchema.safeParse({
+      mode,
+      timerSeconds,
+      size: room.size,
+    });
+    if (!options.success)
+      throw new RoomManagerError(
+        "INVALID",
+        "This game is unavailable for this room size.",
+      );
+
+    this.transitionStatus(room, "lobby");
+    this.clearGameTimer(room);
+    room.matchId = undefined;
+    room.lastGameEnd = null;
+    room.resultByUser.clear();
+    room.rematchUserIds.clear();
+    room.leftUserIds.clear();
+    for (const player of room.players) player.forfeited = false;
+    room.mode = mode;
+    room.timerSeconds = timerSeconds;
+    room.notice = null;
+    room.lastActivityAt = this.now();
+    this.refreshIdleTimer(room);
+    this.notify(room.code, {
+      event: "game_changed",
+      userId,
+      reason: "host_change_game",
+    });
+    return this.toRoomState(room);
+  }
+
+  start(
+    userId: string,
+    expected?: Pick<RoomState, "roomId" | "version">,
+  ): RoomState {
+    const room = this.getRoomForUserOrThrow(userId);
+    if (expected) this.checkRevision(room, expected);
     if (room.hostId !== userId) {
       throw new RoomManagerError(
         "NOT_HOST",
@@ -652,6 +716,7 @@ export class RoomManager {
     }
 
     room.game = game;
+    room.matchId = game.matchId;
     room.lastGameEnd = null;
     room.resultByUser.clear();
     room.leftUserIds.clear();
@@ -667,9 +732,9 @@ export class RoomManager {
     return this.toRoomState(room);
   }
 
-  gameProgress(userId: string, payload: unknown): void {
+  gameProgress(userId: string, payload: unknown, matchId?: string): void {
     const room = this.getManagedRoomForUser(userId);
-    if (!room) return;
+    if (!room || (matchId && matchId !== room.matchId)) return;
     const member = room.players.find((player) => player.userId === userId);
     if (!member || member.forfeited)
       throw new RoomManagerError(
@@ -694,8 +759,10 @@ export class RoomManager {
   }
 
   /** First player's request opens the lobby; each player's request is idempotent. */
-  rematch(userId: string): RoomState {
+  rematch(userId: string, matchId?: string): RoomState {
     const room = this.getRoomForUserOrThrow(userId);
+    if (matchId && matchId !== room.matchId)
+      throw new RoomManagerError("WRONG_STATE", "That match has ended.");
     if (room.rematchUserIds.has(userId)) return this.toRoomState(room);
     if (room.status === "lobby" && !room.resultByUser.has(userId))
       return this.toRoomState(room);
@@ -770,6 +837,10 @@ export class RoomManager {
     const room = this.getManagedRoomForUser(userId);
     if (!room || room.rematchUserIds.has(userId)) return null;
     return room.resultByUser.get(userId) ?? null;
+  }
+
+  getMatchId(code: string) {
+    return this.rooms.get(code)?.matchId;
   }
 
   getRoom(codeInput: string): RoomState | null {
@@ -1005,6 +1076,7 @@ export class RoomManager {
       this.clearGameTimer(room);
       room.game = undefined;
       room.notice = "Countdown cancelled because fewer than 2 players remain.";
+      room.matchId = undefined;
       this.transitionStatus(room, "lobby");
     } else if (priorStatus === "countdown" || priorStatus === "playing") {
       room.game?.forfeit(member.userId);
@@ -1294,6 +1366,7 @@ export class RoomManager {
   private toRoomState(room: ManagedRoom): RoomState {
     return {
       roomId: room.roomId,
+      ...(room.matchId ? { matchId: room.matchId } : {}),
       version: room.version,
       code: room.code,
       hostId: room.hostId,

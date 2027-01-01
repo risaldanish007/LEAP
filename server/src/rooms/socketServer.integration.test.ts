@@ -286,6 +286,79 @@ describe("Socket.IO room lifecycle integration", () => {
   let handle: SocketServerHandle | undefined;
   let httpServer: ReturnType<typeof createServer> | undefined;
 
+  it("broadcasts host settings and serializes competing change/start requests", async () => {
+    const users = [identity(701), identity(702)];
+    const manager = new RoomManager({
+      gameFactory: (_, events) => new TypeBattleGame(events, 1),
+    });
+    const harness = await createSocketHarness(manager, users);
+    httpServer = harness.httpServer;
+    handle = harness.handle;
+    const host = await connectClient(harness.url, users[0]);
+    const guest = await connectClient(harness.url, users[1]);
+    clients.push(host, guest);
+    const code = await createRoom(host, {
+      mode: "type-battle",
+      size: 4,
+      timerSeconds: 30,
+    });
+    await joinAcknowledgement(guest, code);
+    const original = manager.getRoom(code)!;
+    const revision = () => ({
+      roomId: original.roomId,
+      version: manager.getRoom(code)!.version,
+    });
+    const quiz = { ...revision(), mode: "cs-quiz", timerSeconds: null };
+    const change = SOCKET_EVENTS.roomChangeGame;
+    expect(await guest.emitWithAck(change, quiz)).toMatchObject({
+      ok: false,
+      code: "NOT_HOST",
+    });
+    for (const invalid of [
+      { ...quiz, size: 2 },
+      { ...quiz, timerSeconds: 30 },
+      { ...quiz, mode: "math-duel", timerSeconds: 60 },
+    ]) {
+      expect(await host.emitWithAck(change, invalid)).toMatchObject({
+        ok: false,
+        code: "INVALID",
+      });
+    }
+    const update = waitForEvent(
+      guest,
+      SOCKET_EVENTS.roomState,
+      (r) => isRoomState(r) && r.mode === "cs-quiz",
+    );
+    expect(await host.emitWithAck(change, quiz)).toMatchObject({ ok: true });
+    expect(await update).toMatchObject({
+      ...original,
+      version: original.version + 1,
+      mode: "cs-quiz",
+      timerSeconds: null,
+    });
+    const expected = revision();
+    const [changed, staleStart] = await Promise.all([
+      host.emitWithAck(change, {
+        ...expected,
+        mode: "type-battle",
+        timerSeconds: 120,
+      }),
+      host.emitWithAck(SOCKET_EVENTS.roomStart, { expected }),
+    ]);
+    expect(changed.ok).toBe(true);
+    expect(staleStart).toMatchObject({ ok: false, code: "WRONG_STATE" });
+    const [started, staleChange] = await Promise.all([
+      host.emitWithAck(SOCKET_EVENTS.roomStart, { expected: revision() }),
+      host.emitWithAck(change, { ...quiz, ...revision() }),
+    ]);
+    expect(started.snapshot).toMatchObject({
+      status: "countdown",
+      mode: "type-battle",
+      timerSeconds: 120,
+    });
+    expect(staleChange).toMatchObject({ ok: false, code: "WRONG_STATE" });
+  });
+
   it("plays Math Duel over authenticated sockets and restores a frozen opponent without countdown", async () => {
     const users = [identity(601), identity(602)];
     const manager = new RoomManager({

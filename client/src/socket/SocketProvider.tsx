@@ -68,7 +68,7 @@ interface SocketContextValue {
   clearSocketError: () => void;
   clearRoom: () => void;
   leaveRoom: () => Promise<void>;
-  clearGameEnd: () => void;
+  clearGameEnd: (matchId?: string) => void;
   navigationIntent: string | null;
   requestRoomNavigation: (code: string) => void;
   clearNavigationIntent: () => void;
@@ -98,15 +98,6 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [socket, setSocket] = useState<LeapSocket | null>(null);
   const [roomStore, setRoomStore] = useState<RoomStoreState>(initialRoomStore);
   const roomStoreRef = useRef(roomStore);
-  // Socket packets can arrive in the same React batch. Check each against
-  // the last accepted state before changing game data or navigation.
-  const dispatchRoom = useCallback((action: RoomStoreAction) => {
-    const next = reduceRoomStore(roomStoreRef.current, action);
-    if (next === roomStoreRef.current) return false;
-    roomStoreRef.current = next;
-    setRoomStore(next);
-    return true;
-  }, []);
   const roomSyncRevisionRef = useRef(0);
   const [roomEvents, setRoomEvents] = useState<RoomDebugEvent[]>([]);
   const [countdown, setCountdown] = useState<GameCountdown | null>(null);
@@ -149,6 +140,26 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     setGameProblem(null);
     setGameMathResult(null);
   }, []);
+
+  // Socket packets can arrive in the same React batch. Check each against
+  // the last accepted state before changing game data or navigation.
+  const dispatchRoom = useCallback(
+    (action: RoomStoreAction) => {
+      const next = reduceRoomStore(roomStoreRef.current, action);
+      if (next === roomStoreRef.current) return false;
+      const prior = roomStoreRef.current;
+      if (
+        prior.kind === "inRoom" &&
+        next.kind === "inRoom" &&
+        prior.snapshot.matchId !== next.snapshot.matchId
+      )
+        clearGameState();
+      roomStoreRef.current = next;
+      setRoomStore(next);
+      return true;
+    },
+    [clearGameState],
+  );
 
   useEffect(() => {
     if (!socket) return;
@@ -275,8 +286,18 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         setGameEnd(null);
       }
     });
-    nextSocket.on(SOCKET_EVENTS.gameCountdown, setCountdown);
-    nextSocket.on(SOCKET_EVENTS.gameText, (chunk) => {
+    function currentMatch(matchId?: string) {
+      const state = roomStoreRef.current;
+      if (socketRef.current !== nextSocket) return false;
+      // Legacy streams can arrive before the initial room:sync acknowledgement.
+      if (state.kind === "none") return matchId === undefined;
+      return state.kind === "inRoom" && state.snapshot.matchId === matchId;
+    }
+    nextSocket.on(SOCKET_EVENTS.gameCountdown, (value, id) => {
+      if (currentMatch(id)) setCountdown(value);
+    });
+    nextSocket.on(SOCKET_EVENTS.gameText, (chunk, id) => {
+      if (!currentMatch(id)) return;
       setGameText((previous) => {
         if (!previous || chunk.startIndex === 0) return chunk;
         if (chunk.startIndex < previous.startIndex + previous.text.length)
@@ -287,18 +308,32 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         };
       });
     });
-    nextSocket.on(SOCKET_EVENTS.gameProgress, setGameProgress);
-    nextSocket.on(SOCKET_EVENTS.gameQuestion, (question) => {
+    nextSocket.on(SOCKET_EVENTS.gameProgress, (value, id) => {
+      if (currentMatch(id)) setGameProgress(value);
+    });
+    nextSocket.on(SOCKET_EVENTS.gameQuestion, (question, id) => {
+      if (!currentMatch(id)) return;
       setGameQuestion(question);
       setGameRound(null);
       setGameAnswerResult(null);
     });
-    nextSocket.on(SOCKET_EVENTS.gameAnswerResult, setGameAnswerResult);
-    nextSocket.on(SOCKET_EVENTS.gameRound, setGameRound);
-    nextSocket.on(SOCKET_EVENTS.gameScores, setGameScores);
-    nextSocket.on(SOCKET_EVENTS.gameProblem, setGameProblem);
-    nextSocket.on(SOCKET_EVENTS.gameMathResult, setGameMathResult);
-    nextSocket.on(SOCKET_EVENTS.gameEnd, (result) => {
+    nextSocket.on(SOCKET_EVENTS.gameAnswerResult, (value, id) => {
+      if (currentMatch(id)) setGameAnswerResult(value);
+    });
+    nextSocket.on(SOCKET_EVENTS.gameRound, (value, id) => {
+      if (currentMatch(id)) setGameRound(value);
+    });
+    nextSocket.on(SOCKET_EVENTS.gameScores, (value, id) => {
+      if (currentMatch(id)) setGameScores(value);
+    });
+    nextSocket.on(SOCKET_EVENTS.gameProblem, (value, id) => {
+      if (currentMatch(id)) setGameProblem(value);
+    });
+    nextSocket.on(SOCKET_EVENTS.gameMathResult, (value, id) => {
+      if (currentMatch(id)) setGameMathResult(value);
+    });
+    nextSocket.on(SOCKET_EVENTS.gameEnd, (result, id) => {
+      if (!currentMatch(id)) return;
       setGameEnd(result);
       if (result.xpSaved) {
         void refreshProfileRef.current().catch((error: unknown) => {
@@ -379,14 +414,14 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       nextSocket.disconnect();
       if (socketRef.current === nextSocket) socketRef.current = null;
     };
-  }, [hasProfile, userId, clearGameState, recordRoomEvent]);
+  }, [hasProfile, userId, clearGameState, recordRoomEvent, dispatchRoom]);
 
   const clearSocketError = useCallback(() => setSocketError(null), []);
   const clearRoom = useCallback(() => {
     roomSyncRevisionRef.current += 1;
     dispatchRoom({ type: "clear" });
     clearGameState();
-  }, [clearGameState]);
+  }, [clearGameState, dispatchRoom]);
   const leaveRoom = useCallback(() => {
     if (leaveRoomPromiseRef.current) return leaveRoomPromiseRef.current;
 
@@ -450,8 +485,16 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       });
     leaveRoomPromiseRef.current = promise;
     return promise;
-  }, [clearGameState, userId]);
-  const clearGameEnd = useCallback(() => setGameEnd(null), []);
+  }, [clearGameState, userId, dispatchRoom]);
+  const clearGameEnd = useCallback((matchId?: string) => {
+    const current = roomStoreRef.current;
+    if (
+      current.kind === "inRoom" &&
+      current.snapshot.matchId === matchId &&
+      current.snapshot.status === "lobby"
+    )
+      setGameEnd(null);
+  }, []);
   const requestRoomNavigation = useCallback(
     (code: string) => setNavigationIntent(code),
     [],
@@ -460,20 +503,26 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     () => setNavigationIntent(null),
     [],
   );
-  const acceptRoomSnapshot = useCallback((snapshot: RoomState) => {
-    roomSyncRevisionRef.current += 1;
-    dispatchRoom({ type: "snapshot", snapshot });
-  }, []);
-  const acceptJoinedRoomSnapshot = useCallback((snapshot: RoomState) => {
-    roomSyncRevisionRef.current += 1;
-    dispatchRoom({ type: "joined", snapshot });
-  }, []);
+  const acceptRoomSnapshot = useCallback(
+    (snapshot: RoomState) => {
+      roomSyncRevisionRef.current += 1;
+      dispatchRoom({ type: "snapshot", snapshot });
+    },
+    [dispatchRoom],
+  );
+  const acceptJoinedRoomSnapshot = useCallback(
+    (snapshot: RoomState) => {
+      roomSyncRevisionRef.current += 1;
+      dispatchRoom({ type: "joined", snapshot });
+    },
+    [dispatchRoom],
+  );
   const markRoomEnded = useCallback(
     (message: string, roomId: string | null, code: string | null) => {
       roomSyncRevisionRef.current += 1;
       dispatchRoom({ type: "ended", roomId, code, message });
     },
-    [],
+    [dispatchRoom],
   );
   const value = useMemo(
     () => ({

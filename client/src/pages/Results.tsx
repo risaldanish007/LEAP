@@ -1,3 +1,8 @@
+import { Trophy, RotateCcw, LogOut } from "lucide-react";
+import "./RoomOutcome.css";
+import { useState } from "react";
+import { ChangeGame } from "../components/ChangeGame.js";
+import { useSocket } from "../socket/SocketProvider.js";
 import {
   BADGES,
   GAME_MODES,
@@ -24,115 +29,171 @@ export function Results({
   pending: boolean;
 }) {
   const savedResults = gameEnd.xpSaved ? gameEnd.results : [];
+  const { room, leaveRoom } = useSocket();
+  const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState("");
+  const isHost = room?.hostId === userId;
+  const mine = savedResults.find((player) => player.userId === userId);
   return (
-    <main className="arena-page arena-results-page mx-auto min-h-screen max-w-3xl px-5 pb-12 pt-24 sm:px-10">
-      <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
-        {GAME_MODES.find((item) => item.id === mode)?.name} - Room {code}
-      </p>
-      <h1 className="mt-2 text-4xl font-bold text-white">Results</h1>
-      {!gameEnd.xpSaved && (
-        <p className="mt-5 rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-sm text-amber-100">
-          XP could not be saved for this match
-        </p>
-      )}
-      <ol className="arena-results-list mt-8 divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-slate-900/80 px-5">
-        {gameEnd.results.map((result) => {
-          const saved = savedResults.find(
-            (player) => player.userId === result.userId,
-          );
-          return (
-            <li
-              className={`arena-result-row flex flex-wrap items-center justify-between gap-3 py-4 ${result.placement === 1 ? "arena-result-row--winner" : ""}`}
-              key={result.userId}
-            >
-              <span className="flex min-w-0 items-center gap-3 font-semibold text-white">
-                <span aria-hidden="true" className="arena-result-rank">
-                  {String(result.placement).padStart(2, "0")}
-                </span>
-                <span className="truncate">{result.username}</span>
-                {result.placement === 1 && (
-                  <span className="arena-winner-tag">Winner</span>
-                )}
-                {result.left ? " - Left" : ""}
-                {result.forfeited ? " - Forfeited" : ""}
-              </span>
-              <span className="text-sm text-slate-300">
-                {mode !== "type-battle"
-                  ? `${result.score} points`
-                  : `${result.score} chars - ${result.wpm ?? 0} WPM`}
-              </span>
-              {result.mathStats && (
-                <p className="w-full text-sm text-slate-300">
-                  {result.mathStats.problemsSolved} solved /{" "}
-                  {result.mathStats.incorrectAnswers} incorrect /{" "}
-                  {result.mathStats.accuracy}% accuracy / Best streak{" "}
-                  {result.mathStats.bestStreak}
-                </p>
-              )}
-              {saved && (
-                <div className="w-full text-sm text-emerald-200">
-                  {result.userId === userId && saved.newBadges.length > 0 && (
-                    <section className="my-3 grid gap-3 sm:grid-cols-2">
-                      <h2 className="arena-feedback--success col-span-full text-lg font-bold text-amber-200">
-                        New badge unlocked!
-                      </h2>
-                      {saved.newBadges.map((id) => {
-                        const badge = BADGES.find((item) => item.id === id);
-                        return badge ? (
-                          <article
-                            className="flex items-center gap-3 rounded-xl border border-amber-400/40 bg-amber-950/30 p-3"
-                            key={id}
-                          >
-                            <img
-                              src={`/LEAP_ASSETS/badges/${id}.png`}
-                              alt={`${badge.name} badge`}
-                              width="72"
-                              height="72"
-                              loading="lazy"
-                              className="h-[72px] w-[72px] object-contain"
-                            />
-                            <span className="font-semibold text-white">
-                              {badge.name}
-                            </span>
-                          </article>
-                        ) : null;
-                      })}
-                    </section>
+    <main className="room-outcome">
+      <div className="match-report">
+        <header className="flex flex-wrap items-end justify-between gap-3">
+          <h1>Results</h1>
+          <p className="outcome-label pb-1">
+            <span className="text-[#bef264]">
+              {GAME_MODES.find((item) => item.id === mode)?.name}
+            </span>{" "}
+            · Room {code}
+          </p>
+        </header>
+        {!gameEnd.xpSaved && (
+          <p role="status" className="mt-4 text-sm text-[#fcd98a]">
+            XP could not be saved for this match
+          </p>
+        )}
+        <ol className="match-rankings">
+          {gameEnd.results.map((result) => {
+            const saved = savedResults.find(
+              (player) => player.userId === result.userId,
+            );
+            const winner = result.placement === 1 && !result.forfeited;
+            return (
+              <li
+                key={result.userId}
+                className={winner ? "is-winner" : undefined}
+              >
+                <span className="match-rank">
+                  {winner ? (
+                    <>
+                      <Trophy aria-hidden="true" size={24} />
+                      <span className="sr-only">First place</span>
+                    </>
+                  ) : (
+                    String(result.placement).padStart(2, "0")
                   )}
-                  +{saved.xpAwarded} XP
-                  {result.userId === userId && (
-                    <div className="mt-1 text-slate-300">
-                      Total: {saved.totalXp.toLocaleString()} XP - Level{" "}
-                      {saved.levelAfter} - {titleForLevel(saved.levelAfter)}
-                      {saved.levelAfter > saved.levelBefore && (
-                        <p className="arena-feedback--success mt-2 font-bold text-amber-200">
-                          Level up!
-                        </p>
-                      )}
-                    </div>
+                </span>
+                <div className="match-player">
+                  {winner && <span className="outcome-label">Winner</span>}
+                  <div className="flex flex-wrap items-center gap-x-2">
+                    <strong className="wrap-anywhere">{result.username}</strong>
+                    {result.userId === userId && (
+                      <span className="outcome-label">You</span>
+                    )}
+                    {(result.left || result.forfeited) && (
+                      <span className="text-xs text-zinc-400">
+                        {result.left ? " - Left" : ""}
+                        {result.forfeited ? " - Forfeited" : ""}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="match-score">
+                  {mode === "type-battle" ? (
+                    <>
+                      <strong>{result.wpm ?? 0} WPM</strong>
+                      <span>{result.score} chars</span>
+                    </>
+                  ) : (
+                    <strong>{result.score} points</strong>
                   )}
                 </div>
+                {saved && (
+                  <strong className="match-xp">+{saved.xpAwarded} XP</strong>
+                )}
+                {result.mathStats && (
+                  <p className="match-math">
+                    {result.mathStats.problemsSolved} solved ·{" "}
+                    {result.mathStats.incorrectAnswers} incorrect ·{" "}
+                    {result.mathStats.accuracy}% accuracy · Best streak{" "}
+                    {result.mathStats.bestStreak}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+        {mine && (
+          <section aria-label="Your progress" className="match-progress">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              {mine.levelAfter > mine.levelBefore && (
+                <strong className="text-[#bef264]">Level up!</strong>
               )}
-            </li>
-          );
-        })}
-      </ol>
-      <button
-        className="arena-primary-button mt-7 rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200"
-        onClick={onBackToLobby}
-        disabled={pending}
-        type="button"
-      >
-        {pending ? "Returning..." : "Back to lobby"}
-      </button>
-      {actionError && (
-        <p
-          role="alert"
-          className="arena-feedback--error mt-3 text-sm text-rose-200"
-        >
-          {actionError}
-        </p>
-      )}
+              <strong>Level {mine.levelAfter}</strong>
+              <span className="text-zinc-400">
+                {titleForLevel(mine.levelAfter)}
+              </span>
+              <span className="sm:ml-auto text-zinc-300">
+                Total: {mine.totalXp.toLocaleString()} XP
+              </span>
+            </div>
+            {mine.newBadges.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+                <h2 className="outcome-label text-[#bef264]!">
+                  New badge unlocked!
+                </h2>
+                {mine.newBadges.map((id) => {
+                  const badge = BADGES.find((item) => item.id === id);
+                  return badge ? (
+                    <article
+                      key={id}
+                      className="flex items-center gap-2 text-sm font-semibold"
+                    >
+                      <img
+                        src={`/LEAP_ASSETS/badges/${id}.png`}
+                        alt={`${badge.name} badge`}
+                        width="44"
+                        height="44"
+                        className="object-contain"
+                      />
+                      {badge.name}
+                    </article>
+                  ) : null;
+                })}
+              </div>
+            )}
+          </section>
+        )}
+        <div className="match-actions">
+          <button
+            className="outcome-action is-primary"
+            onClick={onBackToLobby}
+            disabled={pending || leaving}
+            type="button"
+          >
+            <RotateCcw size={16} aria-hidden="true" />
+            {pending ? "Returning..." : isHost ? "Rematch" : "Back to lobby"}
+          </button>
+          {isHost && room && (
+            <ChangeGame room={room} disabled={pending || leaving} />
+          )}
+          <button
+            type="button"
+            className="outcome-action match-leave"
+            disabled={pending || leaving}
+            onClick={() => {
+              setLeaving(true);
+              setLeaveError("");
+              void leaveRoom()
+                .catch((error: unknown) =>
+                  setLeaveError(
+                    error instanceof Error
+                      ? error.message
+                      : "Could not leave the room.",
+                  ),
+                )
+                .finally(() => setLeaving(false));
+            }}
+          >
+            <LogOut size={16} aria-hidden="true" />
+            {leaving ? "Leaving…" : "Leave Room"}
+          </button>
+        </div>
+        {(actionError || leaveError) && (
+          <p role="alert" className="mt-3 text-sm text-[#fca5a5]">
+            {leaveError || actionError}
+          </p>
+        )}
+      </div>
     </main>
   );
 }

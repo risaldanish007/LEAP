@@ -20,6 +20,7 @@ import { useSocket } from "../socket/SocketProvider.js";
 import { runRoomAction } from "../socket/roomActions.js";
 import { useGlobalLoading } from "../components/GlobalLoader.js";
 import "./LobbyPage.css";
+import { ChangeGame } from "../components/ChangeGame.js";
 
 export function LobbyPage() {
   const beginGlobalLoading = useGlobalLoading();
@@ -144,7 +145,12 @@ export function LobbyPage() {
     const outcome = await runRoomAction(
       socket,
       (timeoutMs) =>
-        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomStart, {}),
+        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomStart, {
+          expected: {
+            roomId: activeRoom.roomId,
+            version: activeRoom.version,
+          },
+        }),
       (timeoutMs) =>
         socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
       {
@@ -246,6 +252,12 @@ export function LobbyPage() {
             </div>
           </div>
           <div className="lobby-room-actions">
+            {isHost && activeRoom.status === "lobby" && (
+              <ChangeGame
+                room={activeRoom}
+                disabled={leaving || starting || !!kickingUserId}
+              />
+            )}
             <button
               className={`lobby-copy-button ${copiedMessage === "Code copied." ? "is-copied" : ""}`}
               onClick={() => void copyValue(activeRoom.code, "Code")}

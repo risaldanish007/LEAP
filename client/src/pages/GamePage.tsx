@@ -15,6 +15,7 @@ import { Results } from "./Results.js";
 import { MathDuelView } from "./MathDuelView.js";
 import "./CsQuizView.css";
 import "./TypeBattleView.css";
+import { TypeBattleStream } from "./TypeBattleStream.js";
 
 function formatQuizClock(totalSeconds: number): string {
   const minutes = Math.floor(totalSeconds / 60);
@@ -24,8 +25,12 @@ function formatQuizClock(totalSeconds: number): string {
 
 export function GamePage() {
   const { room } = useSocket();
-  if (room?.mode === "math-duel") return <MathDuelView />;
-  return room?.mode === "cs-quiz" ? <CsQuizView /> : <TypeBattleView />;
+  if (room?.mode === "math-duel") return <MathDuelView key={room.matchId} />;
+  return room?.mode === "cs-quiz" ? (
+    <CsQuizView key={room.matchId} />
+  ) : (
+    <TypeBattleView key={room?.matchId} />
+  );
 }
 
 function CsQuizView() {
@@ -225,6 +230,10 @@ function CsQuizView() {
     const timeout = window.setTimeout(() => setShowStartFlash(false), 460);
     return () => window.clearTimeout(timeout);
   }, [gameQuestion, startsIn]);
+  const questionNumber = gameQuestion?.questionNumber;
+  useEffect(() => {
+    if (questionNumber !== undefined) setAnswer("");
+  }, [questionNumber]);
   useEffect(() => {
     if (
       gameQuestion &&
@@ -275,9 +284,9 @@ function CsQuizView() {
           void runRoomAction(
             socket,
             (timeoutMs) =>
-              socket
-                .timeout(timeoutMs)
-                .emitWithAck(SOCKET_EVENTS.roomRematch, {}),
+              socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomRematch, {
+                matchId: activeRoom.matchId,
+              }),
             (timeoutMs) =>
               socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
             {
@@ -292,12 +301,12 @@ function CsQuizView() {
               setActionError(outcome.message);
             } else if (outcome.kind === "recovered") {
               acceptRoomSnapshot(outcome.snapshot);
-              clearGameEnd();
+              clearGameEnd(activeRoom.matchId);
             } else if (!outcome.result.ok) {
               setActionError(outcome.result.message);
             } else {
               acceptRoomSnapshot(outcome.result.snapshot);
-              clearGameEnd();
+              clearGameEnd(activeRoom.matchId);
             }
           });
         }}
@@ -324,7 +333,10 @@ function CsQuizView() {
       activeRoom?.status !== "playing"
     )
       return;
-    socket.emit(SOCKET_EVENTS.gameAnswer, { text: answer.slice(0, 100) });
+    socket.emit(SOCKET_EVENTS.gameAnswer, {
+      text: answer.slice(0, 100),
+      matchId: activeRoom.matchId,
+    });
     setAnswerPending(true);
     setAnswer("");
     answerInputRef.current?.focus({ preventScroll: true });
@@ -691,12 +703,13 @@ function TypeBattleView() {
       if (!socket || pendingProgress.current === null) return;
       socket.emit(SOCKET_EVENTS.gameProgress, {
         correctChars: pendingProgress.current,
+        matchId: activeRoom?.matchId,
       });
       pendingProgress.current = null;
       lastSentAt.current = Date.now();
     }, delay);
     return () => window.clearTimeout(timeout);
-  }, [typed, socket]);
+  }, [typed, socket, activeRoom?.matchId]);
 
   const serverNow = now + clockOffset;
   const startsIn = countdown
@@ -855,9 +868,9 @@ function TypeBattleView() {
           void runRoomAction(
             socket,
             (timeoutMs) =>
-              socket
-                .timeout(timeoutMs)
-                .emitWithAck(SOCKET_EVENTS.roomRematch, {}),
+              socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomRematch, {
+                matchId: activeRoom.matchId,
+              }),
             (timeoutMs) =>
               socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
             {
@@ -872,12 +885,12 @@ function TypeBattleView() {
               setActionError(outcome.message);
             } else if (outcome.kind === "recovered") {
               acceptRoomSnapshot(outcome.snapshot);
-              clearGameEnd();
+              clearGameEnd(activeRoom.matchId);
             } else if (!outcome.result.ok) {
               setActionError(outcome.result.message);
             } else {
               acceptRoomSnapshot(outcome.result.snapshot);
-              clearGameEnd();
+              clearGameEnd(activeRoom.matchId);
             }
           });
         }}
@@ -1020,17 +1033,7 @@ function TypeBattleView() {
             aria-label="Typing area. Type the highlighted stream. Wrong keys do not advance progress."
           >
             {stream ? (
-              stream.split("").map((character, index) => (
-                <span
-                  className={`type-battle-character ${index < typed ? "is-correct" : ""} ${index === typed ? `is-current ${wrong ? "is-wrong" : ""}` : ""}`}
-                  key={`${index}-${character}`}
-                >
-                  {index === typed && (
-                    <span aria-hidden="true" className="type-battle-caret" />
-                  )}
-                  {character}
-                </span>
-              ))
+              <TypeBattleStream text={stream} typed={typed} wrong={wrong} />
             ) : (
               <span className="type-battle-waiting">
                 Waiting for the word stream...

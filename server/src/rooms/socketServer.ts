@@ -9,6 +9,7 @@ import {
   roomKickSchema,
   roomRematchSchema,
   roomStartSchema,
+  roomChangeGameSchema,
   gameProgressRequestSchema,
   gameAnswerSchema,
   mathAnswerSchema,
@@ -143,19 +144,26 @@ export function createSocketServer(
     publishRoomChange(io, change);
   });
   const stopGameListening = roomManager.subscribeGame((event) => {
+    const matchId = roomManager.getMatchId(event.code);
     if (event.type === "room") {
-      (io.to(event.code).emit as (eventName: string, payload: unknown) => void)(
-        event.event,
-        event.payload,
-      );
+      (
+        io.to(event.code).emit as (
+          eventName: string,
+          payload: unknown,
+          matchId?: string,
+        ) => void
+      )(event.event, event.payload, matchId);
       return;
     }
     for (const socket of io.sockets.sockets.values()) {
       if (socket.data.userId === event.userId) {
-        (socket.emit as (eventName: string, payload: unknown) => void)(
-          event.event,
-          event.payload,
-        );
+        (
+          socket.emit as (
+            eventName: string,
+            payload: unknown,
+            matchId?: string,
+          ) => void
+        )(event.event, event.payload, matchId);
       }
     }
   });
@@ -328,6 +336,21 @@ export function createSocketServer(
       });
     });
 
+    socket.on(SOCKET_EVENTS.roomChangeGame, (payload, acknowledge) => {
+      const parsed = parseIncoming(
+        socket,
+        rateLimit,
+        roomChangeGameSchema,
+        payload,
+        20,
+        acknowledge,
+      );
+      if (parsed)
+        runAckAction(acknowledge, () => ({
+          snapshot: roomManager.changeGame(identity.userId, parsed),
+        }));
+    });
+
     socket.on(SOCKET_EVENTS.roomStart, (payload, acknowledge) => {
       const parsed = parseIncoming(
         socket,
@@ -339,7 +362,7 @@ export function createSocketServer(
       );
       if (!parsed) return;
       runAckAction(acknowledge, () => ({
-        snapshot: roomManager.start(identity.userId),
+        snapshot: roomManager.start(identity.userId, parsed.expected),
       }));
     });
 
@@ -353,19 +376,19 @@ export function createSocketServer(
       );
       if (parsed)
         runRoomAction(socket, () =>
-          roomManager.gameProgress(identity.userId, parsed),
+          roomManager.gameProgress(identity.userId, parsed, parsed.matchId),
         );
     });
 
     socket.on(SOCKET_EVENTS.gameAnswer, (payload) => {
-      const mode = roomManager.getRoomForUser(identity.userId)?.mode;
+      const room = roomManager.getRoomForUser(identity.userId);
       const parsed = parseIncoming(
         socket,
         rateLimit,
-        mode === "math-duel" ? mathAnswerSchema : gameAnswerSchema,
+        room?.mode === "math-duel" ? mathAnswerSchema : gameAnswerSchema,
         payload,
       );
-      if (parsed)
+      if (parsed && (!parsed.matchId || parsed.matchId === room?.matchId))
         runRoomAction(socket, () =>
           roomManager.gameAnswer(identity.userId, parsed),
         );
@@ -382,7 +405,7 @@ export function createSocketServer(
       );
       if (parsed)
         runAckAction(acknowledge, () => ({
-          snapshot: roomManager.rematch(identity.userId),
+          snapshot: roomManager.rematch(identity.userId, parsed.matchId),
         }));
     });
 
@@ -708,24 +731,52 @@ async function joinAndSendCurrentState(
   await socket.join(code);
   if (!socket.connected) return;
   const state = roomManager.getRoom(code);
-  if (state) socket.emit(SOCKET_EVENTS.roomState, state);
+  if (
+    !state ||
+    !state.players.some((player) => player.userId === socket.data.userId)
+  )
+    return;
+  socket.emit(SOCKET_EVENTS.roomState, state);
   const identity = getIdentity(socket);
   const view = roomManager.getGameView(identity.userId);
   if (view?.countdown)
-    socket.emit(SOCKET_EVENTS.gameCountdown, view.countdown as never);
-  if (view?.text) socket.emit(SOCKET_EVENTS.gameText, view.text as never);
+    socket.emit(
+      SOCKET_EVENTS.gameCountdown,
+      view.countdown as never,
+      state.matchId,
+    );
+  if (view?.text)
+    socket.emit(SOCKET_EVENTS.gameText, view.text as never, state.matchId);
   if (view?.problem)
-    socket.emit(SOCKET_EVENTS.gameProblem, view.problem as never);
+    socket.emit(
+      SOCKET_EVENTS.gameProblem,
+      view.problem as never,
+      state.matchId,
+    );
   if (view?.progress)
-    socket.emit(SOCKET_EVENTS.gameProgress, view.progress as never);
+    socket.emit(
+      SOCKET_EVENTS.gameProgress,
+      view.progress as never,
+      state.matchId,
+    );
   if (view?.question)
-    socket.emit(SOCKET_EVENTS.gameQuestion, view.question as never);
-  if (view?.scores) socket.emit(SOCKET_EVENTS.gameScores, view.scores as never);
-  if (view?.round) socket.emit(SOCKET_EVENTS.gameRound, view.round as never);
+    socket.emit(
+      SOCKET_EVENTS.gameQuestion,
+      view.question as never,
+      state.matchId,
+    );
+  if (view?.scores)
+    socket.emit(SOCKET_EVENTS.gameScores, view.scores as never, state.matchId);
+  if (view?.round)
+    socket.emit(SOCKET_EVENTS.gameRound, view.round as never, state.matchId);
   if (view?.answerResult)
-    socket.emit(SOCKET_EVENTS.gameAnswerResult, view.answerResult as never);
+    socket.emit(
+      SOCKET_EVENTS.gameAnswerResult,
+      view.answerResult as never,
+      state.matchId,
+    );
   const gameEnd = roomManager.getGameEndForUser(identity.userId);
-  if (gameEnd) socket.emit(SOCKET_EVENTS.gameEnd, gameEnd);
+  if (gameEnd) socket.emit(SOCKET_EVENTS.gameEnd, gameEnd, state.matchId);
 }
 
 function getIdentity(socket: LeapSocket): RoomIdentity {

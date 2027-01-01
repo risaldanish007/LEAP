@@ -5,6 +5,7 @@ import {
   type RoomCreatePayload,
 } from "@leap/shared";
 import { MathDuelGame, generateProblem } from "../games/mathDuel.js";
+import { TypeBattleGame } from "../games/typeBattle.js";
 import { RoomManager, type RoomIdentity } from "./RoomManager.js";
 import type { MatchSaveInput, MatchSaveOutcome } from "../games/saveMatch.js";
 
@@ -59,6 +60,140 @@ describe("Math Duel room lifecycle", () => {
     vi.clearAllTimers();
     vi.useRealTimers();
   });
+
+  it("keeps capacity fixed after host migration and reconnect", () => {
+    for (const size of [2, 4, 6] as const) {
+      const manager = new RoomManager();
+      const { code, roomId } = manager.create(
+        { mode: "type-battle", size, timerSeconds: 30 },
+        host,
+        "host",
+      );
+      manager.join(code, guest, "guest");
+      manager.disconnect(host.userId, "host");
+      const quiz = {
+        roomId,
+        version: manager.getRoom(code)!.version,
+        mode: "cs-quiz",
+        timerSeconds: null,
+      } as const;
+      expect(manager.changeGame(guest.userId, quiz).mode).toBe("cs-quiz");
+      const current = manager.reconnect(host, "host-new")!;
+      expect(current).toMatchObject({
+        hostId: guest.userId,
+        mode: "cs-quiz",
+        size,
+        code,
+        roomId,
+      });
+      const duel = {
+        roomId,
+        version: current.version,
+        mode: "math-duel",
+        timerSeconds: 120,
+      } as const;
+      expect(() => manager.changeGame(host.userId, duel)).toThrow(
+        "Only the host",
+      );
+      if (size === 2)
+        expect(manager.changeGame(guest.userId, duel)).toMatchObject({
+          size,
+          mode: "math-duel",
+          timerSeconds: 120,
+          players: current.players,
+        });
+      else
+        expect(() => manager.changeGame(guest.userId, duel)).toThrow(
+          "room size",
+        );
+    }
+  });
+
+  it.each([false, true])(
+    "waits for XP and separates consecutive games (guest rematched %s)",
+    async (rematch) => {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const save = vi.fn(async (input: MatchSaveInput) => {
+        await pending;
+        return {
+          xpSaved: true,
+          players: input.players.map(({ userId }) => ({
+            userId,
+            xpAwarded: 5,
+            totalXp: 5,
+            levelBefore: 1,
+            levelAfter: 1,
+            newBadges: [],
+          })),
+        };
+      });
+      const manager = new RoomManager({
+        gameFactory: (mode, events) =>
+          mode === "math-duel"
+            ? new MathDuelGame(events, 42)
+            : new TypeBattleGame(events, 1),
+        saveMatch: save,
+      });
+      const { code, roomId } = manager.create(options, host, "host");
+      manager.join(code, guest, "guest");
+      const first = manager.start(host.userId);
+      const change = () =>
+        manager.changeGame(host.userId, {
+          roomId,
+          version: manager.getRoom(code)!.version,
+          mode: "type-battle",
+          timerSeconds: 30,
+        });
+      expect(change).toThrow("finish");
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(change).toThrow("finish");
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(change).toThrow("finish");
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      if (rematch) manager.rematch(guest.userId, first.matchId);
+      expect(manager.getGameEndForUser(host.userId)).toMatchObject({
+        xpSaved: true,
+        results: expect.arrayContaining([
+          expect.objectContaining({ xpAwarded: 5 }),
+        ]),
+      });
+      const lobby = change();
+      expect(lobby).toMatchObject({
+        roomId,
+        code,
+        players: first.players,
+        hostId: host.userId,
+        size: 2,
+        status: "lobby",
+        mode: "type-battle",
+        timerSeconds: 30,
+      });
+      for (const player of [host, guest])
+        expect(manager.getGameEndForUser(player.userId)).toBeNull();
+      const second = manager.start(host.userId);
+      expect(second.matchId).not.toBe(first.matchId);
+      expect(() => manager.rematch(host.userId, first.matchId)).toThrow(
+        "ended",
+      );
+      await vi.advanceTimersByTimeAsync(33000);
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(save.mock.calls[0][0]).toMatchObject({
+        matchId: first.matchId,
+        mode: "math-duel",
+        durationSeconds: 60,
+      });
+      expect(save.mock.calls[1][0]).toMatchObject({
+        matchId: second.matchId,
+        mode: "type-battle",
+        durationSeconds: 30,
+      });
+    },
+  );
 
   it("[B-03] enforces the two-player rule on direct manager calls", () => {
     const manager = new RoomManager();
