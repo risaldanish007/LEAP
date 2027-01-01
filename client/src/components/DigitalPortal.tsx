@@ -19,13 +19,13 @@ export function DigitalPortal() {
         <defs>
           <linearGradient id="portal-light" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stopColor="#f4f7ff" stopOpacity="0.04" />
-            <stop offset="0.36" stopColor="#a4d9ee" stopOpacity="0.52" />
+            <stop offset="0.36" stopColor="#bef264" stopOpacity="0.52" />
             <stop offset="0.57" stopColor="#f4f7ff" stopOpacity="0.22" />
-            <stop offset="0.82" stopColor="#7ea4c0" stopOpacity="0.4" />
+            <stop offset="0.82" stopColor="#a3e635" stopOpacity="0.4" />
             <stop offset="1" stopColor="#f4f7ff" stopOpacity="0.06" />
           </linearGradient>
           <radialGradient id="portal-depth">
-            <stop offset="0" stopColor="#10161b" stopOpacity="0.1" />
+            <stop offset="0" stopColor="#151b0d" stopOpacity="0.1" />
             <stop offset="0.68" stopColor="#06090d" stopOpacity="0.25" />
             <stop offset="1" stopColor="#d8eaff" stopOpacity="0.08" />
           </radialGradient>
@@ -60,14 +60,14 @@ export function DigitalPortal() {
           <path
             d="M112 235 A290 164 0 0 1 367 97"
             fill="none"
-            stroke="#cbe5f5"
+            stroke="#d9f99d"
             strokeOpacity="0.52"
             strokeWidth="1.4"
           />
           <path
             d="M464 104 A290 164 0 0 1 685 217"
             fill="none"
-            stroke="#90b8d1"
+            stroke="#a3e635"
             strokeOpacity="0.38"
             strokeWidth="2"
           />
@@ -96,14 +96,14 @@ export function DigitalPortal() {
           <path
             d="M177 282 A226 124 0 0 0 354 383"
             fill="none"
-            stroke="#d8e9f6"
+            stroke="#d9f99d"
             strokeOpacity="0.36"
             strokeWidth="2.5"
           />
           <path
             d="M468 138 A226 124 0 0 1 626 224"
             fill="none"
-            stroke="#9dbbd0"
+            stroke="#a3e635"
             strokeOpacity="0.25"
             strokeWidth="1"
           />
@@ -114,7 +114,7 @@ export function DigitalPortal() {
               cx={particle.x}
               cy={particle.y}
               r={particle.radius}
-              fill="#d7ebf8"
+              fill="#d9f99d"
               fillOpacity={index % 3 === 0 ? "0.58" : "0.28"}
               key={index}
             />

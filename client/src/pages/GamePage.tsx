@@ -1,25 +1,35 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowLeft } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import {
-  QUIZ_ROUND_SECONDS,
+  GAME_COUNTDOWN_SECONDS,
   QUIZ_TARGET_SCORE,
   roomJoinSchema,
   SOCKET_EVENTS,
-  type GameEnd,
 } from "@leap/shared";
-import { BADGES } from "@leap/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import { useSocket } from "../socket/SocketProvider.js";
 import { runRoomAction } from "../socket/roomActions.js";
-import { LeaderBar } from "../components/LeaderBar.js";
-import { titleForLevel } from "@leap/shared";
+import { useGlobalLoading } from "../components/GlobalLoader.js";
+import { Results } from "./Results.js";
+import { MathDuelView } from "./MathDuelView.js";
+import "./CsQuizView.css";
+import "./TypeBattleView.css";
+
+function formatQuizClock(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
 
 export function GamePage() {
   const { room } = useSocket();
+  if (room?.mode === "math-duel") return <MathDuelView />;
   return room?.mode === "cs-quiz" ? <CsQuizView /> : <TypeBattleView />;
 }
 
 function CsQuizView() {
+  const beginGlobalLoading = useGlobalLoading();
   const { code: rawCode = "" } = useParams();
   const { session } = useAuth();
   const {
@@ -42,17 +52,24 @@ function CsQuizView() {
   } = useSocket();
   const [now, setNow] = useState(Date.now());
   const [answer, setAnswer] = useState("");
+  const [answerPending, setAnswerPending] = useState(false);
   const [clockOffset, setClockOffset] = useState(0);
   const [screenEffect, setScreenEffect] = useState<"wrong" | "correct" | null>(
     null,
   );
+  const [animatedPlayerId, setAnimatedPlayerId] = useState<string | null>(null);
+  const [showStartFlash, setShowStartFlash] = useState(false);
   const [actionError, setActionError] = useState("");
   const [joiningError, setJoiningError] = useState("");
   const [leaving, setLeaving] = useState(false);
   const [rematching, setRematching] = useState(false);
   const attemptedJoinCode = useRef<string | null>(null);
+  const answerInputRef = useRef<HTMLInputElement>(null);
+  const hasShownStartFlash = useRef(false);
+  const lastCountdownStartsAt = useRef<number | null>(null);
   const lastWrongLockedUntil = useRef<number | null>(null);
   const lastWonRoundNextAt = useRef<number | null>(null);
+  const lastAnimatedRoundNextAt = useRef<number | null>(null);
   const roomCode = roomJoinSchema.safeParse({ code: rawCode }).success
     ? roomJoinSchema.parse({ code: rawCode }).code
     : "";
@@ -60,8 +77,19 @@ function CsQuizView() {
 
   useEffect(() => {
     attemptedJoinCode.current = null;
+    hasShownStartFlash.current = false;
+    lastCountdownStartsAt.current = null;
+    setShowStartFlash(false);
     setJoiningError("");
   }, [roomCode]);
+
+  useEffect(() => {
+    if (!countdown || lastCountdownStartsAt.current === countdown.startsAt)
+      return;
+    lastCountdownStartsAt.current = countdown.startsAt;
+    hasShownStartFlash.current = false;
+    setShowStartFlash(false);
+  }, [countdown]);
 
   useEffect(() => {
     if (connected || (!leaving && !rematching)) return;
@@ -87,6 +115,7 @@ function CsQuizView() {
     if (!connected || !socket || !roomCode || activeRoom) return;
     if (attemptedJoinCode.current === roomCode) return;
     attemptedJoinCode.current = roomCode;
+    const finishGlobalLoading = beginGlobalLoading();
     void runRoomAction(
       socket,
       (timeoutMs) =>
@@ -96,18 +125,25 @@ function CsQuizView() {
       (timeoutMs) =>
         socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
       { type: "join", userId: session?.user.id ?? "", code: roomCode },
-    ).then((outcome) => {
-      if (outcome.kind === "unknown") {
-        if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
-        setJoiningError(outcome.message);
-      } else if (outcome.kind === "recovered") {
-        acceptJoinedRoomSnapshot(outcome.snapshot);
-      } else if (!outcome.result.ok) {
-        setJoiningError(outcome.result.message);
-        if (outcome.result.code === "ROOM_NOT_FOUND")
-          markRoomEnded(outcome.result.message, null, roomCode);
-      } else acceptJoinedRoomSnapshot(outcome.result.snapshot);
-    });
+    )
+      .then((outcome) => {
+        if (outcome.kind === "unknown") {
+          if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
+          setJoiningError(outcome.message);
+        } else if (outcome.kind === "recovered") {
+          acceptJoinedRoomSnapshot(outcome.snapshot);
+        } else if (!outcome.result.ok) {
+          setJoiningError(outcome.result.message);
+          if (outcome.result.code === "ROOM_NOT_FOUND")
+            markRoomEnded(outcome.result.message, null, roomCode);
+        } else acceptJoinedRoomSnapshot(outcome.result.snapshot);
+      })
+      .catch((cause: unknown) => {
+        setJoiningError(
+          cause instanceof Error ? cause.message : "Could not join the arena.",
+        );
+      })
+      .finally(finishGlobalLoading);
   }, [
     connected,
     socket,
@@ -116,6 +152,7 @@ function CsQuizView() {
     acceptRoomSnapshot,
     acceptJoinedRoomSnapshot,
     markRoomEnded,
+    beginGlobalLoading,
   ]);
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 50);
@@ -127,6 +164,7 @@ function CsQuizView() {
   }, [gameQuestion, countdown]);
   useEffect(() => {
     if (!gameAnswerResult) return;
+    setAnswerPending(false);
     if (lastWrongLockedUntil.current === gameAnswerResult.lockedUntil) return;
     const serverTime = Date.now() + clockOffset;
     if (gameAnswerResult.lockedUntil <= serverTime) return;
@@ -137,6 +175,20 @@ function CsQuizView() {
     }, 520);
     return () => window.clearTimeout(timeout);
   }, [gameAnswerResult, clockOffset]);
+  useEffect(() => {
+    if (gameRound) setAnswerPending(false);
+  }, [gameRound]);
+  useEffect(() => {
+    if (
+      !gameRound?.winnerId ||
+      lastAnimatedRoundNextAt.current === gameRound.nextAt
+    )
+      return;
+    lastAnimatedRoundNextAt.current = gameRound.nextAt;
+    setAnimatedPlayerId(gameRound.winnerId);
+    const timeout = window.setTimeout(() => setAnimatedPlayerId(null), 650);
+    return () => window.clearTimeout(timeout);
+  }, [gameRound]);
   useEffect(() => {
     if (!gameRound || !session?.user.id) return;
     if (gameRound.winnerId !== session.user.id) return;
@@ -150,26 +202,46 @@ function CsQuizView() {
   }, [gameRound, session?.user.id]);
   const serverNow = now + clockOffset;
   const startsIn = countdown ? Math.max(0, countdown.startsAt - serverNow) : 0;
+  const showInitialCountdown =
+    activeRoom?.status === "countdown" ||
+    showStartFlash ||
+    (gameQuestion?.questionNumber === 1 && !hasShownStartFlash.current);
   const remainingMs = gameQuestion
     ? Math.max(0, gameQuestion.endsAt - serverNow)
     : 0;
   const lockoutMs = gameAnswerResult
     ? Math.max(0, gameAnswerResult.lockedUntil - serverNow)
     : 0;
-  const lockoutSeconds = Math.ceil(lockoutMs / 1000);
-  const scores = (gameScores?.players ?? gameRound?.scores ?? []).filter(
-    (score) =>
-      activeRoom?.players.some((player) => player.userId === score.userId),
-  );
-  const topScore = scores.reduce(
-    (best, player) => Math.max(best, player.points),
-    0,
-  );
-  const playersAtLead = scores.filter((player) => player.points === topScore);
-  const leadingPlayerId =
-    topScore > 0 && playersAtLead.length === 1
-      ? playersAtLead[0]?.userId
-      : null;
+  useEffect(() => {
+    if (
+      !gameQuestion ||
+      gameQuestion.questionNumber !== 1 ||
+      startsIn > 0 ||
+      hasShownStartFlash.current
+    )
+      return;
+    hasShownStartFlash.current = true;
+    setShowStartFlash(true);
+    const timeout = window.setTimeout(() => setShowStartFlash(false), 460);
+    return () => window.clearTimeout(timeout);
+  }, [gameQuestion, startsIn]);
+  useEffect(() => {
+    if (
+      gameQuestion &&
+      !gameRound &&
+      !showInitialCountdown &&
+      activeRoom?.status === "playing"
+    ) {
+      answerInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [
+    activeRoom?.status,
+    gameQuestion?.questionNumber,
+    gameRound,
+    lockoutMs === 0,
+    showInitialCountdown,
+  ]);
+  const scores = gameRound?.scores ?? gameScores?.players ?? [];
 
   if (!roomCode || socketError?.code === "ROOM_NOT_FOUND")
     return (
@@ -246,21 +318,33 @@ function CsQuizView() {
     if (
       !socket ||
       !answer.trim() ||
+      answerPending ||
       lockoutMs > 0 ||
       gameRound ||
       activeRoom?.status !== "playing"
     )
       return;
     socket.emit(SOCKET_EVENTS.gameAnswer, { text: answer.slice(0, 100) });
+    setAnswerPending(true);
     setAnswer("");
+    answerInputRef.current?.focus({ preventScroll: true });
   }
 
   return (
     <main
-      className={`arena-page arena-match-page mx-auto min-h-screen max-w-5xl px-5 pb-14 pt-20 sm:px-10 sm:pt-28 ${
-        screenEffect === "wrong" ? "arena-quiz-shake" : ""
+      className={`arena-page cs-quiz-page ${
+        screenEffect === "wrong" ? "is-shaking" : ""
       }`}
     >
+      <div
+        aria-hidden="true"
+        className="arenas-grid-base cs-quiz-background-base"
+      />
+      <div
+        aria-hidden="true"
+        className="arenas-grid-wave cs-quiz-background-wave"
+      />
+      <div aria-hidden="true" className="cs-quiz-background-glow" />
       {screenEffect && (
         <div
           aria-hidden="true"
@@ -271,220 +355,205 @@ function CsQuizView() {
           }`}
         />
       )}
-      <header className="arena-match-header flex items-center justify-between gap-4">
-        <div>
-          <p className="arena-eyebrow text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">
-            <span aria-hidden="true" className="arena-status-led" />
-            CS Quiz <span className="arena-header-divider">/</span> Room{" "}
-            {activeRoom.code}
-          </p>
-          <h1 className="mt-2 text-3xl font-bold text-white">
-            {gameQuestion
-              ? `Question ${gameQuestion.questionNumber}`
-              : "Get ready"}
-          </h1>
-          <p className="mt-2 text-xs uppercase tracking-[0.14em] text-slate-500">
-            {gameQuestion
-              ? `First to ${QUIZ_TARGET_SCORE} points`
-              : startsIn > 0
-                ? "Match starting"
-                : "Waiting for question"}
-          </p>
-        </div>
-        <div className="arena-timer-wrap">
-          <span className="arena-micro-label">Time remaining</span>
-          <div
-            aria-live="polite"
-            className="arena-timer rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-lg font-bold tabular-nums text-white"
+      <div className="cs-quiz-layout">
+        <header className="cs-quiz-topbar">
+          <button
+            aria-busy={leaving}
+            className="cs-quiz-exit"
+            disabled={leaving}
+            onClick={leaveMatch}
+            type="button"
           >
-            {gameQuestion
-              ? `${Math.ceil(remainingMs / 1000)}s`
-              : startsIn > 0
+            <ArrowLeft aria-hidden="true" size={16} />
+            {leaving ? "Leaving..." : "Exit Arena"}
+          </button>
+          <span aria-label="LEAP" className="cs-quiz-wordmark">
+            LEAP
+          </span>
+        </header>
+
+        <section aria-label="CS Quiz arena" className="cs-quiz-center">
+          <div className="cs-quiz-timer-block">
+            <span className="cs-quiz-time-label">Time Remaining</span>
+            <div aria-live="polite" className="cs-quiz-time-value">
+              {showInitialCountdown && startsIn > 0
                 ? Math.ceil(startsIn / 1000)
-                : "Syncing"}
+                : gameQuestion
+                  ? formatQuizClock(Math.ceil(remainingMs / 1000))
+                  : "Loading"}
+            </div>
+            <p className="cs-quiz-round-label">
+              {gameQuestion
+                ? `Question ${gameQuestion.questionNumber} / First to ${QUIZ_TARGET_SCORE} points`
+                : startsIn > 0
+                  ? "Match starting"
+                  : "Waiting for question"}
+            </p>
           </div>
-        </div>
-      </header>
-      <section
-        aria-label="Live scores"
-        className="arena-scoreboard mt-7 space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-5"
-      >
-        {scores.map((playerScore) => {
-          const player = activeRoom.players.find(
-            (item) => item.userId === playerScore.userId,
-          );
-          const isMe = playerScore.userId === session?.user.id;
-          const isLeader = leadingPlayerId === playerScore.userId;
-          const width = Math.min(
-            100,
-            Math.max(
-              playerScore.points === 0 ? 2 : 8,
-              Math.round((playerScore.points / QUIZ_TARGET_SCORE) * 100),
-            ),
-          );
-          return (
-            <div
-              key={playerScore.userId}
-              className={`arena-leader-row ${isMe ? "arena-leader-row--self" : ""}`}
-            >
-              <div className="arena-leader-heading">
-                <span
-                  aria-hidden="true"
-                  className="arena-player-avatar arena-player-avatar--small"
+          <section
+            aria-label="Player correct answers"
+            className="cs-quiz-player-cards"
+          >
+            {activeRoom.players.map((player) => {
+              const playerScore = scores.find(
+                (score) => score.userId === player.userId,
+              );
+              const isMe = player.userId === session?.user.id;
+              return (
+                <div
+                  key={player.userId}
+                  className={`cs-quiz-player-card ${isMe ? "is-self" : ""} ${animatedPlayerId === player.userId ? "is-correct-answer" : ""}`}
+                  aria-label={`${player.username}: ${playerScore?.correctAnswers ?? 0} correct answers${isMe ? ", you" : ""}`}
                 >
-                  {(player?.username ?? "P").slice(0, 1).toUpperCase()}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                    <span
-                      className={`arena-leader-name truncate ${
-                        isLeader ? "is-leading" : isMe ? "is-self" : ""
-                      }`}
-                    >
-                      {player?.username ?? "Player"}
-                      {isMe ? " (you)" : ""}
+                  <span className="cs-quiz-player-name" title={player.username}>
+                    {player.username}
+                  </span>
+                  <span className="cs-quiz-player-count">
+                    {playerScore?.correctAnswers ?? 0}
+                    <small>correct</small>
+                  </span>
+                  {isMe && <span className="cs-quiz-player-you">YOU</span>}
+                  {!player.connected && (
+                    <span className="cs-quiz-player-status">RECONNECTING</span>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+          <section
+            aria-label="Quiz question and answer"
+            className="arena-question-panel cs-quiz-question-panel rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-7"
+          >
+            {gameQuestion ? (
+              <>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="arena-player-tag capitalize">
+                      {gameQuestion.difficulty}
                     </span>
-                    {isLeader && (
-                      <span className="arena-player-tag arena-player-tag--leading">
-                        Leading
-                      </span>
-                    )}
-                    {player && !player.connected && (
-                      <span className="arena-player-tag">Reconnecting</span>
-                    )}
+                    <span className="text-xs uppercase tracking-[0.12em] text-slate-400">
+                      {gameQuestion.points}{" "}
+                      {gameQuestion.points === 1 ? "point" : "points"}
+                    </span>
                   </div>
-                  <span className="arena-leader-stat">
-                    {playerScore.points} of {QUIZ_TARGET_SCORE} points
+                  <span className="text-xs text-slate-500">
+                    Type the exact answer below
                   </span>
                 </div>
-                <span className="arena-wpm-value">
-                  {playerScore.points}
-                  <small>/ {QUIZ_TARGET_SCORE}</small>
-                </span>
-              </div>
-              <div className="arena-progress-track h-2 overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className={`arena-progress-fill h-full rounded-full transition-[width] duration-150 ${
-                    isLeader ? "is-leading bg-cyan-300" : "bg-indigo-400"
-                  }`}
-                  style={{ width: `${width}%` }}
-                />
-              </div>
-            </div>
-          );
-        })}
-      </section>
-      <section className="arena-question-panel mt-6 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-7">
-        {gameQuestion ? (
-          <>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <span className="arena-player-tag capitalize">
-                  {gameQuestion.difficulty}
-                </span>
-                <span className="text-xs uppercase tracking-[0.12em] text-slate-400">
-                  {gameQuestion.points}{" "}
-                  {gameQuestion.points === 1 ? "point" : "points"}
-                </span>
-              </div>
-              <span className="text-xs text-slate-500">
-                Type the exact answer below
-              </span>
-            </div>
-            <div className="arena-quiz-prompt rounded-xl border border-[#252525] bg-slate-950 p-5">
-              <p className="text-xl font-semibold leading-relaxed text-white sm:text-2xl">
-                {gameQuestion.text}
-              </p>
-              <div className="mt-5 h-1.5 overflow-hidden rounded-full bg-[#191919]">
-                <div
-                  className="arena-progress-fill is-leading h-full rounded-full transition-[width] duration-100"
-                  style={{
-                    width: `${Math.max(0, Math.min(100, (remainingMs / (QUIZ_ROUND_SECONDS * 1000)) * 100))}%`,
-                  }}
-                />
-              </div>
-            </div>
-            {gameRound ? (
-              <div
-                aria-live="polite"
-                className={`arena-round-feedback mt-5 rounded-xl border p-4 text-sm text-white ${
-                  gameRound.winnerId === session?.user.id
-                    ? "arena-feedback--success"
-                    : gameRound.winnerId
-                      ? ""
-                      : "arena-feedback--error"
-                }`}
-              >
-                {gameRound.winnerId
-                  ? `${activeRoom.players.find((player) => player.userId === gameRound.winnerId)?.username ?? "A player"} got it`
-                  : "Time's up"}
-                . The answer was <strong>{gameRound.answer}</strong>.
-              </div>
+                <div className="arena-quiz-prompt rounded-xl border border-[#252525] bg-slate-950 p-5">
+                  <p className="cs-quiz-question-text">{gameQuestion.text}</p>
+                </div>
+                {gameRound ? (
+                  <div
+                    aria-live="polite"
+                    className={`arena-round-feedback mt-5 rounded-xl border p-4 text-sm text-white ${
+                      gameRound.winnerId === session?.user.id
+                        ? "arena-feedback--success"
+                        : gameRound.winnerId
+                          ? ""
+                          : "arena-feedback--error"
+                    }`}
+                  >
+                    {gameRound.winnerId
+                      ? `${activeRoom.players.find((player) => player.userId === gameRound.winnerId)?.username ?? "A player"} got it`
+                      : "Time's up"}
+                    . The answer was <strong>{gameRound.answer}</strong>.
+                  </div>
+                ) : (
+                  <form
+                    className="cs-quiz-answer-form mt-5 flex gap-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      submitAnswer();
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      ref={answerInputRef}
+                      maxLength={100}
+                      value={answer}
+                      onChange={(event) => setAnswer(event.target.value)}
+                      onBlur={(event) => {
+                        const target = event.relatedTarget;
+                        if (
+                          target instanceof HTMLElement &&
+                          target.closest("button, a, input, textarea, select")
+                        ) {
+                          return;
+                        }
+                        window.requestAnimationFrame(() => {
+                          if (gameQuestion && !gameRound && remainingMs > 0)
+                            answerInputRef.current?.focus({
+                              preventScroll: true,
+                            });
+                        });
+                      }}
+                      disabled={!gameQuestion || remainingMs === 0}
+                      placeholder="ENTER YOUR ANSWER..."
+                      aria-label="Answer input"
+                      className="arena-answer-input cs-quiz-answer-input min-w-0 flex-1 rounded-xl border border-[#252525] bg-slate-950 px-4 py-3 font-mono text-white outline-none transition-colors placeholder:font-sans placeholder:text-slate-500 disabled:opacity-50"
+                    />
+                    <button
+                      type="submit"
+                      disabled={
+                        answerPending ||
+                        lockoutMs > 0 ||
+                        !answer.trim() ||
+                        remainingMs === 0
+                      }
+                      className="arena-primary-button cs-quiz-submit-button rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200 disabled:opacity-50"
+                    >
+                      Submit
+                    </button>
+                  </form>
+                )}
+              </>
             ) : (
-              <form
-                className="mt-5 flex gap-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  submitAnswer();
-                }}
-              >
-                <input
-                  autoFocus
-                  maxLength={100}
-                  value={answer}
-                  onChange={(event) => setAnswer(event.target.value)}
-                  disabled={lockoutMs > 0 || !gameQuestion || remainingMs === 0}
-                  placeholder="Type your answer"
-                  className="arena-answer-input min-w-0 flex-1 rounded-xl border border-[#252525] bg-slate-950 px-4 py-3 font-mono text-white outline-none transition-colors placeholder:font-sans placeholder:text-slate-500 disabled:opacity-50"
-                />
-                <button
-                  type="submit"
-                  disabled={
-                    lockoutMs > 0 || !answer.trim() || remainingMs === 0
-                  }
-                  className="arena-primary-button rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200 disabled:opacity-50"
-                >
-                  Submit
-                </button>
-              </form>
-            )}
-            {lockoutMs > 0 && (
-              <p
-                aria-live="polite"
-                className="arena-feedback--error mt-3 rounded-lg border px-3 py-2 text-sm"
-              >
-                Wrong answer, locked for {lockoutSeconds} seconds.
+              <p aria-live="polite" className="cs-quiz-loading-message">
+                {startsIn > 0 ? "Get Ready" : "Loading question..."}
               </p>
             )}
-          </>
-        ) : (
-          <p className="text-sm text-slate-400">
-            Waiting for the first question...
+          </section>
+        </section>
+        {actionError && (
+          <p
+            role="alert"
+            className="arena-feedback--error mt-3 text-sm text-rose-200"
+          >
+            {actionError}
           </p>
         )}
-      </section>
-      <button
-        className="mt-6 inline-block text-sm font-medium text-slate-400 hover:text-white"
-        onClick={leaveMatch}
-        aria-busy={leaving}
-        disabled={leaving}
-        type="button"
-      >
-        {leaving ? "Leaving..." : "Leave match"}
-      </button>
-      {actionError && (
-        <p
-          role="alert"
-          className="arena-feedback--error mt-3 text-sm text-rose-200"
+      </div>
+      {showInitialCountdown && (
+        <div
+          aria-live="polite"
+          aria-label="Match starting"
+          className="cs-quiz-countdown-overlay"
         >
-          {actionError}
-        </p>
+          <span
+            key={
+              showStartFlash
+                ? "start"
+                : startsIn > 0
+                  ? Math.ceil(startsIn / 1000)
+                  : "loading"
+            }
+            className={`cs-quiz-countdown-value ${showStartFlash ? "is-start" : ""}`}
+          >
+            {showStartFlash
+              ? "START"
+              : startsIn > 0
+                ? Math.ceil(startsIn / 1000)
+                : "Loading questions..."}
+          </span>
+        </div>
       )}
     </main>
   );
 }
 
 function TypeBattleView() {
+  const beginGlobalLoading = useGlobalLoading();
   const { code: rawCode = "" } = useParams();
   const { session } = useAuth();
   const {
@@ -506,11 +575,17 @@ function TypeBattleView() {
   const [now, setNow] = useState(Date.now());
   const [typed, setTyped] = useState(0);
   const [wrong, setWrong] = useState(false);
+  const [wrongChars, setWrongChars] = useState(0);
+  const [visibleCountdownStartAt, setVisibleCountdownStartAt] = useState<
+    number | null
+  >(null);
+  const [fadeCountdownOverlay, setFadeCountdownOverlay] = useState(false);
   const [clockOffset, setClockOffset] = useState(0);
   const [actionError, setActionError] = useState("");
   const [leaving, setLeaving] = useState(false);
   const [rematching, setRematching] = useState(false);
   const attemptedJoinCode = useRef<string | null>(null);
+  const typingAreaRef = useRef<HTMLDivElement>(null);
   const lastSentAt = useRef(0);
   const pendingProgress = useRef<number | null>(null);
   const roomCode = roomJoinSchema.safeParse({ code: rawCode }).success
@@ -547,6 +622,7 @@ function TypeBattleView() {
     if (!connected || !socket || !roomCode || activeRoom) return;
     if (attemptedJoinCode.current === roomCode) return;
     attemptedJoinCode.current = roomCode;
+    const finishGlobalLoading = beginGlobalLoading();
     void runRoomAction(
       socket,
       (timeoutMs) =>
@@ -556,18 +632,25 @@ function TypeBattleView() {
       (timeoutMs) =>
         socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
       { type: "join", userId: session?.user.id ?? "", code: roomCode },
-    ).then((outcome) => {
-      if (outcome.kind === "unknown") {
-        if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
-        setActionError(outcome.message);
-      } else if (outcome.kind === "recovered") {
-        acceptJoinedRoomSnapshot(outcome.snapshot);
-      } else if (!outcome.result.ok) {
-        setActionError(outcome.result.message);
-        if (outcome.result.code === "ROOM_NOT_FOUND")
-          markRoomEnded(outcome.result.message, null, roomCode);
-      } else acceptJoinedRoomSnapshot(outcome.result.snapshot);
-    });
+    )
+      .then((outcome) => {
+        if (outcome.kind === "unknown") {
+          if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
+          setActionError(outcome.message);
+        } else if (outcome.kind === "recovered") {
+          acceptJoinedRoomSnapshot(outcome.snapshot);
+        } else if (!outcome.result.ok) {
+          setActionError(outcome.result.message);
+          if (outcome.result.code === "ROOM_NOT_FOUND")
+            markRoomEnded(outcome.result.message, null, roomCode);
+        } else acceptJoinedRoomSnapshot(outcome.result.snapshot);
+      })
+      .catch((cause: unknown) => {
+        setActionError(
+          cause instanceof Error ? cause.message : "Could not join the arena.",
+        );
+      })
+      .finally(finishGlobalLoading);
   }, [
     connected,
     socket,
@@ -576,6 +659,7 @@ function TypeBattleView() {
     acceptRoomSnapshot,
     acceptJoinedRoomSnapshot,
     markRoomEnded,
+    beginGlobalLoading,
   ]);
 
   useEffect(() => {
@@ -628,20 +712,89 @@ function TypeBattleView() {
         )
       : null;
   const stream = gameText?.text ?? "";
+  const typingMatchReady =
+    activeRoom?.status === "playing" &&
+    stream.length > 0 &&
+    !gameEnd &&
+    (startsIn === null || startsIn <= 0);
+  const isInitialCountdown =
+    visibleCountdownStartAt !== null &&
+    countdown?.startsAt === visibleCountdownStartAt;
+  const canType = typingMatchReady && !isInitialCountdown;
+  const countdownNumber =
+    startsIn !== null && startsIn > 0
+      ? Math.min(GAME_COUNTDOWN_SECONDS, Math.ceil(startsIn / 1000))
+      : startsIn === null && activeRoom?.status === "countdown"
+        ? GAME_COUNTDOWN_SECONDS
+        : null;
+  useEffect(() => {
+    if (activeRoom?.status !== "countdown" || !countdown || !session?.user.id)
+      return;
+
+    const key = `leap:type-battle-countdown:${activeRoom.roomId}:${session.user.id}`;
+    try {
+      if (window.sessionStorage.getItem(key) === String(countdown.startsAt))
+        return;
+      window.sessionStorage.setItem(key, String(countdown.startsAt));
+    } catch {
+      // The component state still prevents repeats if browser storage is unavailable.
+    }
+    setFadeCountdownOverlay(false);
+    setVisibleCountdownStartAt(countdown.startsAt);
+  }, [activeRoom?.roomId, activeRoom?.status, countdown, session?.user.id]);
+
+  useEffect(() => {
+    if (!isInitialCountdown || !typingMatchReady) return;
+    setFadeCountdownOverlay(true);
+    const finishTimer = window.setTimeout(() => {
+      setVisibleCountdownStartAt(null);
+      setFadeCountdownOverlay(false);
+    }, 180);
+    return () => window.clearTimeout(finishTimer);
+  }, [isInitialCountdown, typingMatchReady]);
+
+  useEffect(() => {
+    if (!canType || gameEnd) return;
+    const typingArea = typingAreaRef.current;
+    const activeElement = document.activeElement;
+    if (!typingArea) return;
+    if (activeElement === typingArea) return;
+    if (
+      activeElement instanceof HTMLElement &&
+      activeElement.closest(
+        "button, a, input, textarea, select, [contenteditable='true']",
+      )
+    )
+      return;
+    typingArea.focus({ preventScroll: true });
+  }, [activeRoom?.status, canType, gameEnd, gameProgress, stream.length]);
   const visibleProgress = (gameProgress?.players ?? []).filter((player) =>
     activeRoom?.players.some(
       (roomPlayer) => roomPlayer.userId === player.userId,
     ),
   );
-  const leader = visibleProgress.reduce(
+  const eligibleProgress = visibleProgress.filter(
+    (player) =>
+      !activeRoom?.players.find(
+        (roomPlayer) => roomPlayer.userId === player.userId,
+      )?.forfeited,
+  );
+  const leader = eligibleProgress.reduce(
     (best, player) => Math.max(best, player.correctChars),
     0,
   );
-  const playersAtLead = visibleProgress.filter(
+  const playersAtLead = eligibleProgress.filter(
     (player) => player.correctChars === leader,
   );
   const leadingPlayerId =
     leader > 0 && playersAtLead.length === 1 ? playersAtLead[0]?.userId : null;
+  const leadingPlayerName = activeRoom?.players.find(
+    (player) => player.userId === leadingPlayerId,
+  )?.username;
+  const accuracy =
+    typed + wrongChars === 0
+      ? 100
+      : Math.round((typed / (typed + wrongChars)) * 100);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (
@@ -649,8 +802,9 @@ function TypeBattleView() {
       event.ctrlKey ||
       event.metaKey ||
       event.altKey ||
+      gameEnd ||
       !activeRoom ||
-      activeRoom.status !== "playing"
+      !canType
     )
       return;
     event.preventDefault();
@@ -662,6 +816,7 @@ function TypeBattleView() {
       pendingProgress.current = next;
       setWrong(false);
     } else {
+      setWrongChars((count) => count + 1);
       setWrong(true);
       window.setTimeout(() => setWrong(false), 160);
     }
@@ -744,264 +899,175 @@ function TypeBattleView() {
   }
 
   return (
-    <main className="arena-page arena-match-page mx-auto min-h-screen max-w-5xl px-5 pb-14 pt-20 sm:px-10 sm:pt-28">
-      <header className="arena-match-header flex items-center justify-between gap-4">
-        <div>
-          <p className="arena-eyebrow text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">
-            <span aria-hidden="true" className="arena-status-led" />
-            Type Battle <span className="arena-header-divider">
-              /
-            </span> Room {activeRoom.code}
-          </p>
-          <h1 className="mt-2 text-3xl font-bold text-white">
-            {activeRoom.status === "countdown"
-              ? "Get ready"
-              : "Type the stream"}
-          </h1>
-          <p className="mt-2 text-xs uppercase tracking-[0.14em] text-slate-500">
-            {activeRoom.status === "countdown"
-              ? "Match starting"
-              : "Live match"}
-          </p>
-        </div>
-        <div className="arena-timer-wrap">
-          <span className="arena-micro-label">Time remaining</span>
-          <div
-            aria-live="polite"
-            className="arena-timer rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-lg font-bold tabular-nums text-white"
+    <main className="arena-page type-battle-page">
+      <div className="type-battle-layout">
+        <header className="type-battle-topbar">
+          <button
+            aria-busy={leaving}
+            className="type-battle-exit"
+            disabled={leaving}
+            onClick={leaveMatch}
+            type="button"
           >
-            {startsIn !== null && startsIn > 0
-              ? `${Math.ceil(startsIn / 1000)}`
-              : remainingMs !== null
-                ? formatTime(remainingMs)
-                : "Syncing"}
+            <ArrowLeft aria-hidden="true" size={16} />
+            {leaving ? "Leaving..." : "Exit Arena"}
+          </button>
+          <span aria-label="LEAP" className="type-battle-wordmark">
+            LEAP
+          </span>
+        </header>
+
+        <section aria-label="Type Battle arena" className="type-battle-center">
+          <div className="type-battle-stats">
+            <div className="type-battle-stat">
+              <span>WPM</span>
+              <strong>
+                {visibleProgress.find(
+                  (player) => player.userId === session?.user.id,
+                )?.wpm ?? 0}
+              </strong>
+            </div>
+            <div className="type-battle-stat">
+              <span>Accuracy</span>
+              <strong>{accuracy}%</strong>
+            </div>
+            <div className="type-battle-stat">
+              <span>Time</span>
+              <strong className="is-time">
+                {startsIn !== null && startsIn > 0
+                  ? Math.ceil(startsIn / 1000)
+                  : remainingMs !== null
+                    ? formatTime(remainingMs)
+                    : "Syncing"}
+              </strong>
+            </div>
           </div>
-        </div>
-      </header>
 
-      <section
-        aria-label="Live player progress"
-        className="arena-scoreboard mt-7 space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-5"
-      >
-        {(
-          gameProgress?.players ??
-          activeRoom.players.map((player) => ({
-            userId: player.userId,
-            correctChars: 0,
-            wpm: 0,
-          }))
-        )
-          .filter((player) =>
-            activeRoom.players.some(
-              (member) => member.userId === player.userId,
-            ),
-          )
-          .map((player) => {
-            const profile = activeRoom.players.find(
-              (item) => item.userId === player.userId,
-            );
-            const width =
-              leader > 0
-                ? Math.max(
-                    player.correctChars === 0 ? 2 : 8,
-                    Math.round((player.correctChars / leader) * 100),
-                  )
-                : 8;
-            const isMe = player.userId === session?.user.id;
-            const isLeader = leadingPlayerId === player.userId;
-            return (
-              <LeaderBar
-                key={player.userId}
-                username={profile?.username ?? "Player"}
-                wpm={player.wpm}
-                correctChars={player.correctChars}
-                relativePercent={width}
-                isMe={isMe}
-                isLeader={isLeader}
-                connected={profile?.connected ?? false}
-              />
-            );
-          })}
-      </section>
+          <p aria-live="polite" className="type-battle-leader">
+            {leadingPlayerName ? (
+              <>
+                Leader <span>{leadingPlayerName}</span>
+              </>
+            ) : null}
+          </p>
 
-      <section className="arena-typing-panel mt-6 rounded-2xl border border-slate-800 bg-slate-900/80 p-5 sm:p-7">
-        <p className="mb-4 text-sm text-slate-400">
-          Type the highlighted stream. Wrong keys do not advance your progress.
-        </p>
-        <div
-          className="arena-typing-display min-h-40 select-none rounded-xl bg-slate-950 p-5 font-mono text-lg leading-9 sm:text-xl"
-          onKeyDown={onKeyDown}
-          tabIndex={0}
-          aria-label="Typing area. Focus here and type the displayed text."
-        >
-          {stream ? (
-            <span>
-              {stream.split("").map((character, index) => (
-                <span
-                  className={
-                    index < typed
-                      ? "text-cyan-300"
-                      : index === typed
-                        ? wrong
-                          ? "arena-typing-error rounded bg-rose-500/30 text-rose-200"
-                          : "rounded bg-white text-slate-950"
-                        : "text-slate-400"
-                  }
-                  key={`${index}-${character}`}
+          <section
+            aria-label="Live player progress"
+            className="type-battle-player-strip"
+          >
+            {activeRoom.players.map((profile) => {
+              const player = visibleProgress.find(
+                (item) => item.userId === profile.userId,
+              );
+              const isMe = profile.userId === session?.user.id;
+              return (
+                <div
+                  className={`type-battle-player ${isMe ? "is-self" : ""}`}
+                  key={profile.userId}
+                  aria-label={`${profile.username}: ${player?.correctChars ?? 0} correct characters, ${player?.wpm ?? 0} WPM${isMe ? ", you" : ""}${profile.connected ? "" : ", reconnecting"}`}
                 >
-                  {character}
-                </span>
-              ))}
-            </span>
-          ) : (
-            <span className="text-slate-500">
-              Waiting for the word stream...
-            </span>
-          )}
-        </div>
-        <p className="mt-3 text-xs text-slate-500">
-          Click the text area to focus it.
-        </p>
-      </section>
-      <button
-        className="mt-6 inline-block text-sm font-medium text-slate-400 hover:text-white"
-        onClick={leaveMatch}
-        aria-busy={leaving}
-        disabled={leaving}
-        type="button"
-      >
-        {leaving ? "Leaving..." : "Leave match"}
-      </button>
-      {actionError && (
-        <p
-          role="alert"
-          className="arena-feedback--error mt-3 text-sm text-rose-200"
-        >
-          {actionError}
-        </p>
-      )}
-    </main>
-  );
-}
-
-function Results({
-  code,
-  mode,
-  gameEnd,
-  userId,
-  onBackToLobby,
-  actionError,
-  pending,
-}: {
-  code: string;
-  mode: "type-battle" | "cs-quiz";
-  gameEnd: GameEnd;
-  userId: string;
-  onBackToLobby: () => void;
-  actionError: string;
-  pending: boolean;
-}) {
-  const savedResults = gameEnd.xpSaved ? gameEnd.results : [];
-  return (
-    <main className="arena-page arena-results-page mx-auto min-h-screen max-w-3xl px-5 pb-12 pt-24 sm:px-10">
-      <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
-        {mode === "cs-quiz" ? "CS Quiz" : "Type Battle"} - Room {code}
-      </p>
-      <h1 className="mt-2 text-4xl font-bold text-white">Results</h1>
-      {!gameEnd.xpSaved && (
-        <p className="mt-5 rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-sm text-amber-100">
-          XP could not be saved for this match
-        </p>
-      )}
-      <ol className="arena-results-list mt-8 divide-y divide-slate-800 rounded-2xl border border-slate-800 bg-slate-900/80 px-5">
-        {gameEnd.results.map((result) => {
-          const saved = savedResults.find(
-            (player) => player.userId === result.userId,
-          );
-          return (
-            <li
-              className={`arena-result-row flex flex-wrap items-center justify-between gap-3 py-4 ${result.placement === 1 ? "arena-result-row--winner" : ""}`}
-              key={result.userId}
-            >
-              <span className="flex min-w-0 items-center gap-3 font-semibold text-white">
-                <span aria-hidden="true" className="arena-result-rank">
-                  {String(result.placement).padStart(2, "0")}
-                </span>
-                <span className="truncate">{result.username}</span>
-                {result.placement === 1 && (
-                  <span className="arena-winner-tag">Winner</span>
-                )}
-                {result.left ? " - Left" : ""}
-                {result.forfeited ? " - Forfeited" : ""}
-              </span>
-              <span className="text-sm text-slate-300">
-                {mode === "cs-quiz"
-                  ? `${result.score} points`
-                  : `${result.score} chars - ${result.wpm ?? 0} WPM`}
-              </span>
-              {saved && (
-                <div className="w-full text-sm text-emerald-200">
-                  {result.userId === userId && saved.newBadges.length > 0 && (
-                    <section className="my-3 grid gap-3 sm:grid-cols-2">
-                      <h2 className="arena-feedback--success col-span-full text-lg font-bold text-amber-200">
-                        New badge unlocked!
-                      </h2>
-                      {saved.newBadges.map((id) => {
-                        const badge = BADGES.find((item) => item.id === id);
-                        return badge ? (
-                          <article
-                            className="flex items-center gap-3 rounded-xl border border-amber-400/40 bg-amber-950/30 p-3"
-                            key={id}
-                          >
-                            <img
-                              src={`/LEAP_ASSETS/badges/${id}.png`}
-                              alt={`${badge.name} badge`}
-                              width="72"
-                              height="72"
-                              loading="lazy"
-                              className="h-[72px] w-[72px] object-contain"
-                            />
-                            <span className="font-semibold text-white">
-                              {badge.name}
-                            </span>
-                          </article>
-                        ) : null;
-                      })}
-                    </section>
-                  )}
-                  +{saved.xpAwarded} XP
-                  {result.userId === userId && (
-                    <div className="mt-1 text-slate-300">
-                      Total: {saved.totalXp.toLocaleString()} XP - Level{" "}
-                      {saved.levelAfter} - {titleForLevel(saved.levelAfter)}
-                      {saved.levelAfter > saved.levelBefore && (
-                        <p className="arena-feedback--success mt-2 font-bold text-amber-200">
-                          Level up!
-                        </p>
-                      )}
-                    </div>
+                  <span
+                    className="type-battle-player-name"
+                    title={profile.username}
+                  >
+                    {profile.username}
+                    {isMe ? " (you)" : ""}
+                  </span>
+                  <span className="type-battle-player-progress">
+                    {player?.correctChars ?? 0} chars
+                    <i aria-hidden="true" />
+                    {player?.wpm ?? 0} WPM
+                  </span>
+                  {!profile.connected && (
+                    <span className="type-battle-reconnecting">
+                      Reconnecting
+                    </span>
                   )}
                 </div>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-      <button
-        className="arena-primary-button mt-7 rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-200"
-        onClick={onBackToLobby}
-        disabled={pending}
-        type="button"
-      >
-        {pending ? "Returning..." : "Back to lobby"}
-      </button>
-      {actionError && (
-        <p
-          role="alert"
-          className="arena-feedback--error mt-3 text-sm text-rose-200"
+              );
+            })}
+          </section>
+
+          <div
+            ref={typingAreaRef}
+            className="type-battle-stream"
+            onKeyDown={onKeyDown}
+            onBlur={(event) => {
+              const target = event.relatedTarget;
+              if (
+                target instanceof HTMLElement &&
+                target.closest(
+                  "button, a, input, textarea, select, [contenteditable='true']",
+                )
+              )
+                return;
+              window.requestAnimationFrame(() => {
+                if (!canType || gameEnd) return;
+                const activeElement = document.activeElement;
+                if (
+                  activeElement instanceof HTMLElement &&
+                  activeElement !== typingAreaRef.current &&
+                  activeElement.closest(
+                    "button, a, input, textarea, select, [contenteditable='true']",
+                  )
+                )
+                  return;
+                typingAreaRef.current?.focus({ preventScroll: true });
+              });
+            }}
+            tabIndex={0}
+            autoFocus
+            aria-label="Typing area. Type the highlighted stream. Wrong keys do not advance progress."
+          >
+            {stream ? (
+              stream.split("").map((character, index) => (
+                <span
+                  className={`type-battle-character ${index < typed ? "is-correct" : ""} ${index === typed ? `is-current ${wrong ? "is-wrong" : ""}` : ""}`}
+                  key={`${index}-${character}`}
+                >
+                  {index === typed && (
+                    <span aria-hidden="true" className="type-battle-caret" />
+                  )}
+                  {character}
+                </span>
+              ))
+            ) : (
+              <span className="type-battle-waiting">
+                Waiting for the word stream...
+              </span>
+            )}
+          </div>
+
+          <p aria-live="polite" className="type-battle-hint">
+            {!stream
+              ? activeRoom.status === "countdown"
+                ? "Match starting"
+                : "Waiting for the word stream..."
+              : typed === 0
+                ? "Start typing to begin"
+                : ""}
+          </p>
+        </section>
+
+        {actionError && (
+          <p role="alert" className="type-battle-error">
+            {actionError}
+          </p>
+        )}
+      </div>
+      {isInitialCountdown && (
+        <div
+          aria-live="polite"
+          aria-label="Type Battle countdown"
+          className={`type-battle-countdown-overlay ${fadeCountdownOverlay ? "is-fading" : ""}`}
         >
-          {actionError}
-        </p>
+          <span
+            key={countdownNumber ?? "loading"}
+            className="type-battle-countdown-value"
+          >
+            {countdownNumber ?? "Loading stream..."}
+          </span>
+        </div>
       )}
     </main>
   );

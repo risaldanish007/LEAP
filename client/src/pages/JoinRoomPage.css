@@ -1,388 +1,156 @@
-.room-join-page {
-  min-height: 100vh;
-  padding: clamp(2rem, 4vh, 3rem) clamp(1.25rem, 5vw, 5rem) 3.5rem;
-}
-
-.room-join-layout {
-  display: grid;
-  width: min(100%, 39rem);
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  gap: 0;
-  margin: 0 auto;
-}
-
-.room-join-main {
-  width: min(100%, 35rem);
-  margin: 0 auto;
-}
-
-.room-join-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.65rem;
-  color: #a0a0a0;
-  font-size: 0.8rem;
-  font-weight: 600;
-  text-decoration: none;
-  transition: color 160ms ease;
-}
-
-.room-join-back span {
-  color: #fff;
-  font-size: 1rem;
-  transition: transform 160ms ease;
-}
-
-.room-join-back:hover {
-  color: #fff;
-}
-
-.room-join-back:hover span {
-  transform: translateX(-3px);
-}
-
-.room-join-back:focus-visible,
-.room-join-context-link:focus-visible {
-  border-radius: 0.2rem;
-  outline: 2px solid #fff;
-  outline-offset: 4px;
-}
-
-.room-join-intro {
-  margin-top: clamp(3rem, 7vh, 5.5rem);
-}
-
-.room-join-eyebrow {
-  margin: 0;
-  color: #b9b9b9;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-}
-
-.room-join-eyebrow .arena-status-led {
-  background: #a7d8b5;
-  box-shadow: 0 0 0 3px rgb(167 216 181 / 0.1);
-}
-
-.room-join-intro h1 {
-  max-width: 11ch;
-  margin: 1.2rem 0 0;
-  color: #fff;
-  font-size: clamp(3rem, 5.5vw, 4.5rem);
-  font-weight: 700;
-  letter-spacing: -0.075em;
-  line-height: 1.04;
-}
-
-.room-join-intro > p:last-child {
-  margin: 1.2rem 0 0;
-  color: #929292;
-  font-size: clamp(0.95rem, 1.3vw, 1.08rem);
-  line-height: 1.7;
-}
-
-.room-join-form {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  margin-top: 2.5rem;
-  border: 1px solid #242424;
-  border-radius: 1.2rem;
-  background:
-    linear-gradient(145deg, rgb(255 255 255 / 0.035), transparent 42%), #080808;
-  padding: clamp(1.25rem, 3vw, 2rem);
-}
-
-.room-join-form::before {
-  position: absolute;
-  z-index: 0;
-  inset: 0;
+.room-join-grid {
   background-image:
-    linear-gradient(rgb(255 255 255 / 0.018) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(255 255 255 / 0.018) 1px, transparent 1px);
-  background-size: 28px 28px;
-  content: "";
-  opacity: 0.55;
-  pointer-events: none;
-  transition: opacity 180ms ease;
+    linear-gradient(
+      to right,
+      rgba(255, 255, 255, 0.035) 0.6px,
+      transparent 0.6px
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, 0.035) 0.6px,
+      transparent 0.6px
+    );
+  background-size: 96px 96px;
 }
 
-.room-join-form:hover::before {
-  opacity: 0.8;
+@keyframes roomJoinGridWave {
+  0%,
+  44% {
+    opacity: 0;
+    -webkit-mask-position: 120% 50%;
+    mask-position: 120% 50%;
+  }
+  47% {
+    opacity: 1;
+  }
+  62% {
+    opacity: 1;
+    -webkit-mask-position: -20% 50%;
+    mask-position: -20% 50%;
+  }
+  65%,
+  79% {
+    opacity: 0;
+    -webkit-mask-position: -20% 50%;
+    mask-position: -20% 50%;
+  }
+  82% {
+    opacity: 1;
+  }
+  97% {
+    opacity: 1;
+    -webkit-mask-position: 120% 50%;
+    mask-position: 120% 50%;
+  }
+  100% {
+    opacity: 0;
+    -webkit-mask-position: 120% 50%;
+    mask-position: 120% 50%;
+  }
 }
 
-.room-join-form > * {
-  position: relative;
-  z-index: 1;
+.room-join-wave {
+  background-image:
+    linear-gradient(
+      to right,
+      rgba(212, 212, 216, 0.11) 0.6px,
+      transparent 0.6px
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(190, 242, 100, 0.09) 0.6px,
+      transparent 0.6px
+    );
+  background-size: 96px 96px;
+  -webkit-mask-image: linear-gradient(
+    115deg,
+    transparent 0%,
+    transparent 35%,
+    rgba(0, 0, 0, 0.95) 50%,
+    transparent 65%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    115deg,
+    transparent 0%,
+    transparent 35%,
+    rgba(0, 0, 0, 0.95) 50%,
+    transparent 65%,
+    transparent 100%
+  );
+  -webkit-mask-size: 260% 260%;
+  mask-size: 260% 260%;
+  opacity: 0;
+  animation: roomJoinGridWave 14s ease-in-out infinite;
 }
 
-.room-join-form-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 1.8rem;
+@keyframes roomJoinBlaze {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
 }
 
-.room-join-form-heading .arena-micro-label {
-  margin: 0;
-  color: #747474;
+.room-join-blaze {
+  background: linear-gradient(
+    90deg,
+    #bef264 0%,
+    #d9f99d 25%,
+    #f7fee7 50%,
+    #d9f99d 75%,
+    #bef264 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 10px rgba(190, 242, 100, 0.35));
+  animation: roomJoinBlaze 2.4s linear infinite;
 }
 
-.room-join-form-heading h2 {
-  margin: 0.55rem 0 0;
-  color: #e8e8e8;
-  font-size: 0.98rem;
-  font-weight: 600;
+.room-join-reference {
+  min-height: 100svh;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
 }
-
-.room-join-step {
-  color: #555;
-  font-family: ui-monospace, "Cascadia Code", monospace;
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
+.room-join-reference > .relative {
+  min-height: calc(100svh - 48px);
 }
-
-.room-join-form > label {
-  display: block;
-  margin-bottom: 0.6rem;
-  color: #b8b8b8;
-  font-size: 0.75rem;
-  font-weight: 600;
+.room-join-reference form {
+  min-height: 300px;
 }
-
-.room-join-input-wrap {
-  position: relative;
+.room-join-reference .font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
-
-.room-join-input {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  height: 4.6rem;
-  border: 1px solid #303030;
-  border-radius: 0.8rem;
-  background: #030303;
-  padding: 0.7rem 4rem 0.7rem 1rem;
-  color: #fff;
-  font-family: ui-monospace, "Cascadia Code", monospace;
-  font-size: clamp(1.35rem, 3vw, 1.75rem);
-  font-weight: 700;
-  letter-spacing: 0.32em;
-  line-height: 1;
-  text-transform: uppercase;
-  transition:
-    border-color 160ms ease,
-    box-shadow 160ms ease,
-    background-color 160ms ease;
-}
-
-.room-join-input::placeholder {
-  color: #4d4d4d;
-  opacity: 1;
-}
-
-.room-join-input:hover {
-  border-color: #4a4a4a;
-}
-
-.room-join-input:focus {
-  border-color: #d5d5d5;
-  background: #050505;
-  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.08);
-  outline: none;
-}
-
-.room-join-input[aria-invalid="true"] {
-  border-color: #a86b6b;
-  box-shadow: 0 0 0 3px rgb(168 107 107 / 0.1);
-}
-
-.room-join-input-count {
-  position: absolute;
-  top: 50%;
-  right: 1rem;
-  color: #606060;
-  font-family: ui-monospace, "Cascadia Code", monospace;
-  font-size: 0.65rem;
-  letter-spacing: 0.04em;
-  transform: translateY(-50%);
-}
-
-.room-join-help {
-  margin: 0.65rem 0 0;
-  color: #737373;
-  font-size: 0.72rem;
-}
-
-.room-join-error {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  margin: 1rem 0 0;
-  border: 1px solid rgb(168 107 107 / 0.35);
-  border-radius: 0.7rem;
-  background: rgb(168 107 107 / 0.08);
-  padding: 0.75rem 0.85rem;
-  color: #e2bebe;
-  font-size: 0.76rem;
-  line-height: 1.5;
-}
-
-.room-join-error-mark {
-  display: grid;
-  width: 1.1rem;
-  height: 1.1rem;
-  flex: 0 0 auto;
-  place-items: center;
-  border: 1px solid rgb(226 190 190 / 0.45);
-  border-radius: 50%;
-  font-size: 0.68rem;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.room-join-context-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  margin-top: 0.9rem;
-  color: #e8e8e8;
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-decoration: underline;
-  text-decoration-color: #555;
-  text-underline-offset: 3px;
-}
-
-.room-join-context-link:hover {
-  color: #fff;
-  text-decoration-color: #fff;
-}
-
-.room-join-submit {
-  display: flex;
-  width: 100%;
-  min-height: 3.4rem;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-top: 1.45rem;
-  border: 1px solid #fff;
-  border-radius: 0.75rem;
-  background: #f2f2f2;
-  padding: 0.85rem 1rem 0.85rem 1.15rem;
-  color: #080808;
-  cursor: pointer;
-  font-size: 0.84rem;
-  font-weight: 700;
-  transition:
-    transform 150ms ease,
-    background-color 150ms ease,
-    opacity 150ms ease;
-}
-
-.room-join-submit:hover:not(:disabled) {
-  transform: translateY(-1px);
-  background: #fff;
-}
-
-.room-join-submit:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 4px;
-}
-
-.room-join-submit:disabled {
-  cursor: not-allowed;
+.room-join-reference button:disabled {
   opacity: 0.52;
+  cursor: not-allowed;
 }
-
-.room-join-arrow {
-  font-size: 1.2rem;
-  font-weight: 400;
-  line-height: 1;
-}
-
-.room-join-spinner {
-  width: 1.05rem;
-  height: 1.05rem;
-  border: 2px solid rgb(0 0 0 / 0.22);
-  border-top-color: #080808;
-  border-radius: 50%;
-  animation: room-join-spin 700ms linear infinite;
-}
-
-.room-join-connection {
-  margin: 0.8rem 0 0;
-  color: #818181;
-  font-size: 0.72rem;
+.room-join-context-link {
+  display: block;
+  color: #bef264;
   text-align: center;
+  font-size: 12px;
+  margin-top: 12px;
 }
-
-@keyframes room-join-spin {
-  to {
-    transform: rotate(360deg);
-  }
+.room-join-connection {
+  color: #a1a1aa;
+  font-size: 12px;
+  text-align: center;
+  margin-top: 12px;
 }
-
-@media (max-width: 900px) {
-  .room-join-page {
-    padding-top: 2.5rem;
-  }
-
-  .room-join-layout {
-    min-height: auto;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2.75rem;
-  }
-
-  .room-join-main {
-    width: min(100%, 39rem);
-  }
-
-  .room-join-intro {
-    margin-top: 3rem;
-  }
-}
-
-@media (max-width: 560px) {
-  .room-join-page {
-    padding: 1.5rem 1.1rem 2rem;
-  }
-
-  .room-join-layout {
-    gap: 2rem;
-  }
-
-  .room-join-intro {
-    margin-top: 2.5rem;
-  }
-
-  .room-join-intro h1 {
-    font-size: clamp(2.65rem, 13vw, 3.5rem);
-  }
-
-  .room-join-form {
-    margin-top: 2rem;
-  }
-
-  .room-join-input {
-    height: 4.2rem;
-    padding-left: 0.8rem;
-    font-size: 1.35rem;
-    letter-spacing: 0.25em;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .room-join-back span,
-  .room-join-input,
-  .room-join-submit,
-  .room-join-spinner {
+  .room-join-wave {
     animation: none;
+    opacity: 0;
+  }
+  .room-join-blaze {
+    animation: none;
+    background: none;
+    color: #bef264;
+  }
+  .room-join-reference button {
     transition: none;
   }
 }

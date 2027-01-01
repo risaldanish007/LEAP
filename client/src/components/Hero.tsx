@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { DigitalPortal } from "./DigitalPortal.js";
+import { DigitalEnvironment } from "./DigitalEnvironment.js";
+import { LeapWordmark } from "./LeapWordmark.js";
 
 export function Hero({
   onScrolledPastHero,
@@ -7,12 +8,12 @@ export function Hero({
   onScrolledPastHero: (scrolled: boolean) => void;
 }) {
   const heroRef = useRef<HTMLElement>(null);
-  const portalRef = useRef<HTMLDivElement>(null);
+  const environmentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const hero = heroRef.current;
-    const portal = portalRef.current;
-    if (!hero || !portal) return;
+    const environment = environmentRef.current;
+    if (!hero || !environment) return;
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
@@ -32,11 +33,11 @@ export function Hero({
         Math.max(window.scrollY / Math.max(hero.offsetHeight, 1), 0),
         1,
       );
-      portal.style.setProperty(
+      environment.style.setProperty(
         "--portal-scroll-scale",
         String(1 + progress * 0.22),
       );
-      portal.style.setProperty(
+      environment.style.setProperty(
         "--portal-scroll-opacity",
         String(1 - progress * 0.88),
       );
@@ -47,8 +48,8 @@ export function Hero({
     const onMotionChange = () => {
       syncScrollState();
       if (reducedMotion.matches) {
-        portal.style.setProperty("--portal-scroll-scale", "1");
-        portal.style.setProperty("--portal-scroll-opacity", "1");
+        environment.style.setProperty("--portal-scroll-scale", "1");
+        environment.style.setProperty("--portal-scroll-opacity", "1");
       } else {
         onScroll();
       }
@@ -71,18 +72,21 @@ export function Hero({
       ref={heroRef}
       className="sticky top-0 z-0 isolate flex h-[100svh] items-center justify-center overflow-hidden bg-black px-4 text-center"
     >
-      <div ref={portalRef} className="portal-scroll-layer" aria-hidden="true">
-        <DigitalPortal />
+      <div
+        ref={environmentRef}
+        className="portal-scroll-layer"
+        aria-hidden="true"
+      >
+        <DigitalEnvironment />
       </div>
-      <div className="hero-title-shade pointer-events-none absolute inset-0 z-[2]" />
-      <div className="relative z-10 flex flex-col items-center">
-        <h1 className="hero-wordmark text-[clamp(5rem,24vw,20rem)] font-extrabold leading-none text-white">
-          LEAP
-        </h1>
-      </div>
-      <div className="absolute bottom-7 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.3em] text-zinc-300">
+      <div
+        aria-hidden="true"
+        className="hero-scanlines pointer-events-none absolute inset-0 z-[2]"
+      />
+      <LeapWordmark />
+      <div className="hero-scroll-indicator" aria-hidden="true">
         <span>Scroll</span>
-        <span className="hero-scroll-chevrons" aria-hidden="true">
+        <span className="hero-scroll-chevrons">
           <i />
           <i />
         </span>

@@ -29,7 +29,7 @@ Krillion-style buzzer, but with common IT general knowledge instead of rare answ
 - Everyone sees the **same question** at the same time. Questions 1–8 are easy, 9–17 are medium, and 18–25 are hard. A question is selected randomly from active questions in its tier.
 - Answers are **typed**. The server matches against an alias list per question after normalizing (lowercase, trim, collapse spaces, strip punctuation). Example: `RAM`, `random access memory`.
 - **First correct answer wins the point.** The round locks immediately for everyone. Node processes events one at a time, so the first processed wins.
-- **Wrong answer:** that player is locked out for **3 seconds** on that question. No point penalty.
+- **Wrong answer:** that player is locked out for **2 seconds** on that question. No point penalty.
 - **Round timeout:** **20 seconds**. Then the answer is revealed and nobody scores.
 - **Points:** easy 1, medium 2, hard 3.
 - **Match ends** when someone reaches **10 points**, or after **25 questions**. If first place is tied at the cap, play up to three sudden-death rounds using random hard questions. The first correct answer in a sudden-death round wins. If no round breaks the tie, the player who reached their tied score first ranks higher.
@@ -37,17 +37,30 @@ Krillion-style buzzer, but with common IT general knowledge instead of rare answ
 - Never send the answer or alias list to clients, only the question.
 - Question bank: 100 to 150 questions with `id`, `text`, `difficulty`, `answers[]`. A human must review them.
 
-## 4. Math Duel (Phase 2)
+## 4. Math Duel (active by owner request)
 
-- Host picks duration: **30, 60, or 120 seconds**.
-- Everyone gets the **same problem sequence** from one private seed. Each player moves through it at their own pace.
-- Difficulty ramps by **problem number**, not by performance: single-digit add/subtract, then multiplication, then two-digit operations, then mixed or multi-step.
-- Server sends **one problem at a time** and never the seed.
-- **Wrong answer:** 1-second freeze and the streak resets. No point deduction.
-- **Streak multiplier (proposed):** streak 0 to 2 = x1, 3 to 5 = x1.5, 6 or more = x2.
-- Base points per correct answer: 10 **(proposed)**, multiplied by the streak multiplier.
-- Ranking: highest score at time end. Ties go to whoever reached the score first.
-- Reuses the live leader bar from Type Battle.
+- Strictly **1v1**. Create Room fixes capacity at two; the shared Zod schema and server enforce it.
+- Host picks **30, 60, or 120 seconds**. The server controls countdown, deadline, scores and ranking.
+- Both players get the same deterministic sequence from one private seed and progress independently. The server sends only each player's current problem; it never sends a seed or answer.
+- Problem generation uses a zero-based index internally, with these displayed problem numbers:
+
+| Problem number | Difficulty |
+| --- | --- |
+| 1-5 | Single-digit addition/subtraction |
+| 6-10 | Multiplication, factors 2-10 |
+| 11-15 | Two-digit addition/subtraction |
+| 16-20 | Two-digit multiplication by one digit, or exact division |
+| 21+ | Mixed arithmetic including multi-step problems |
+
+- Operators are ASCII: `+`, `-`, `x`, `/`. Answers are non-negative whole numbers. Division is exact; multiplication/division precede addition/subtraction.
+- **Correct answer:** base **10 points**, multiplied using the streak **before** this answer: 0-2 = 1x, 3-5 = 1.5x, 6+ = 2x. Increase streak, broadcast scores, and privately deliver the next problem.
+- **Wrong answer:** reset streak, freeze submissions for **1000 ms**, retain the same problem, and deduct no points. The UI shows a small freeze indicator.
+- Answers are trimmed, digits only, at most **12 characters** after trimming. Invalid payloads produce the existing error event. Frozen, stale, duplicate, pre-start, expired, or too-fast answers are ignored. Earliest accepted answer is **250 ms** after that problem was first delivered.
+- Each accepted attempt rotates an opaque token, including wrong attempts. Submissions also identify the match and problem, preventing replay after a freeze, advance or rematch.
+- Highest score wins; ties use first time reaching that score, then server processing order within the same millisecond. Players who never score retain the existing join-order fallback. Forfeits rank last.
+- Track problems solved, incorrect answers, accuracy (correct / accepted attempts, zero if none, rounded to one decimal), and best streak. These are included in results retained by the room. Persist points, mode, selected duration and null WPM through the existing match RPC; Math Duel never updates Best WPM. Detailed Math Duel statistics are not stored in the database.
+- Display opposing names and scores without progress bars. Center the server-synchronized 3-2-1 over a blurred arena; do not show START. Reconnecting to play restores the current problem, both scores, streak/multiplier, deadline and freeze without another countdown.
+- Existing XP formulas and room lifecycle rules are unchanged. The six Math Duel win badges in `BADGES.md` are active.
 
 ## 5. Code Battle (Phase 4)
 

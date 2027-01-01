@@ -200,6 +200,7 @@ async function expectPath(path: string): Promise<void> {
 }
 
 beforeEach(() => {
+  window.sessionStorage.clear();
   authState.current = null;
   sockets.current = [];
   nextSnapshot.current = null;
@@ -229,16 +230,55 @@ afterEach(() => {
 });
 
 describe("rendered room navigation", () => {
-  it("updates Type Battle lead styling and leaves ties unclaimed", async () => {
+  it("shows the owner profile skeleton while auth profile data is loading", () => {
+    authState.current = {
+      ...authState.current,
+      profile: null,
+      loading: true,
+    };
+    window.history.pushState(null, "", "/profile");
+    render(<App />);
+
+    expect(
+      screen.getByRole("status", { name: "Loading profile" }),
+    ).toBeTruthy();
+    expect(document.querySelector(".profile-skeleton-avatar")).not.toBeNull();
+    expect(document.querySelector(".profile-skeleton-xp")).not.toBeNull();
+    expect(
+      document.querySelectorAll(".profile-skeleton-stat-value"),
+    ).toHaveLength(4);
+    expect(document.body.textContent).not.toContain("ArenaPlayer");
+  });
+
+  it("shows a public profile skeleton without owner-only placeholders", () => {
+    authState.current = {
+      ...authState.current,
+      profile: null,
+      loading: true,
+    };
+    window.history.pushState(null, "", "/profile/PublicPlayer");
+    render(<App />);
+
+    expect(
+      screen.getByRole("status", { name: "Loading profile" }),
+    ).toBeTruthy();
+    expect(document.querySelector(".profile-stats-public")).not.toBeNull();
+    expect(document.querySelector(".profile-skeleton-xp")).toBeNull();
+    expect(
+      document.querySelectorAll(".profile-skeleton-stat-value"),
+    ).toHaveLength(3);
+    expect(document.body.textContent).not.toContain("PublicPlayer");
+  });
+
+  it("updates the Type Battle leader name and leaves ties blank", async () => {
     const socket = openAt("/room/ABC234/game", {
       ...roomWithGuest(1),
       status: "playing",
     });
 
     expect(
-      await screen.findByRole("heading", { name: "Type the stream" }),
+      await screen.findByRole("region", { name: "Type Battle arena" }),
     ).toBeTruthy();
-
     act(() => {
       socket.emitFromServer(SOCKET_EVENTS.gameProgress, {
         players: [
@@ -254,13 +294,8 @@ describe("rendered room navigation", () => {
     });
 
     expect(
-      document.querySelectorAll(".arena-leader-name.is-leading"),
-    ).toHaveLength(1);
-    expect(
-      Array.from(document.querySelectorAll(".arena-progress-fill")).map(
-        (bar) => (bar as HTMLElement).style.width,
-      ),
-    ).toEqual(["100%", "60%"]);
+      document.querySelector(".type-battle-leader")?.textContent?.trim(),
+    ).toBe("Leader ArenaPlayer");
 
     act(() => {
       socket.emitFromServer(SOCKET_EVENTS.gameProgress, {
@@ -277,17 +312,8 @@ describe("rendered room navigation", () => {
     });
 
     expect(
-      document.querySelectorAll(".arena-leader-name.is-leading"),
-    ).toHaveLength(1);
-    expect(
-      document.querySelectorAll(".arena-leader-name.is-leading")[0]
-        ?.textContent,
-    ).toContain("GuestPlayer");
-    expect(
-      Array.from(document.querySelectorAll(".arena-progress-fill")).map(
-        (bar) => (bar as HTMLElement).style.width,
-      ),
-    ).toEqual(["75%", "100%"]);
+      document.querySelector(".type-battle-leader")?.textContent?.trim(),
+    ).toBe("Leader GuestPlayer");
 
     act(() => {
       socket.emitFromServer(SOCKET_EVENTS.gameProgress, {
@@ -304,9 +330,116 @@ describe("rendered room navigation", () => {
     });
 
     expect(
-      document.querySelectorAll(".arena-leader-name.is-leading"),
-    ).toHaveLength(0);
-    expect(screen.queryByText("Leading")).toBeNull();
+      document.querySelector(".type-battle-leader")?.textContent?.trim(),
+    ).toBe("");
+  });
+
+  it("focuses the Type Battle typing area when the server stream is ready", async () => {
+    const socket = openAt("/room/ABC234/game", room("ABC234", "playing"));
+    act(() => {
+      socket.emitFromServer(SOCKET_EVENTS.gameText, {
+        startIndex: 0,
+        text: "actual stream ",
+      });
+    });
+
+    const typingArea = await screen.findByLabelText(
+      "Typing area. Type the highlighted stream. Wrong keys do not advance progress.",
+    );
+    await waitFor(() => expect(document.activeElement).toBe(typingArea));
+    fireEvent.blur(typingArea, { relatedTarget: document.body });
+    await waitFor(() => expect(document.activeElement).toBe(typingArea));
+
+    fireEvent.keyDown(typingArea, { key: "a" });
+    expect(
+      typingArea.querySelector(".type-battle-character.is-correct"),
+    ).not.toBeNull();
+  });
+
+  it("keeps the Type Battle countdown overlay until the server stream is ready", async () => {
+    const socket = openAt("/room/ABC234/game", room("ABC234", "countdown"));
+    const countdownStart = Date.now() + 3000;
+    act(() => {
+      socket.emitFromServer(SOCKET_EVENTS.gameCountdown, {
+        startsAt: countdownStart,
+        serverNow: Date.now(),
+        durationSeconds: 30,
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        document.querySelector(".type-battle-countdown-value")?.textContent,
+      ).toBe("3");
+    });
+    expect(
+      document.querySelector(".type-battle-countdown-overlay"),
+    ).not.toBeNull();
+
+    act(() => {
+      socket.emitFromServer(SOCKET_EVENTS.gameCountdown, {
+        startsAt: countdownStart,
+        serverNow: countdownStart,
+        durationSeconds: 30,
+      });
+      socket.emitFromServer(SOCKET_EVENTS.roomState, {
+        ...room("ABC234", "playing"),
+        version: 2,
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        document.querySelector(".type-battle-countdown-value")?.textContent,
+      ).toBe("Loading stream...");
+    });
+
+    act(() => {
+      socket.emitFromServer(SOCKET_EVENTS.gameText, {
+        startIndex: 0,
+        text: "server stream ",
+      });
+    });
+    await waitFor(
+      () =>
+        expect(
+          document.querySelector(".type-battle-countdown-overlay"),
+        ).toBeNull(),
+      { timeout: 1000 },
+    );
+    expect(document.body.textContent).not.toContain("START");
+    expect(document.activeElement?.getAttribute("aria-label")).toContain(
+      "Typing area",
+    );
+  });
+
+  it("restores the typing area without replaying a countdown on reconnect", async () => {
+    const countdownStart = Date.now() - 1000;
+    window.sessionStorage.setItem(
+      `leap:type-battle-countdown:room-ABC234:${userId}`,
+      String(countdownStart),
+    );
+    const socket = openAt("/room/ABC234/game", room("ABC234", "playing"));
+    act(() => {
+      socket.emitFromServer(SOCKET_EVENTS.gameCountdown, {
+        startsAt: countdownStart,
+        serverNow: Date.now(),
+        durationSeconds: 30,
+      });
+      socket.emitFromServer(SOCKET_EVENTS.gameText, {
+        startIndex: 0,
+        text: "resumed stream ",
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        document.querySelector(".type-battle-countdown-overlay"),
+      ).toBeNull();
+      expect(document.activeElement?.getAttribute("aria-label")).toContain(
+        "Typing area",
+      );
+    });
   });
 
   it("opens Type Battle setup from the full Arena card", async () => {
@@ -317,13 +450,44 @@ describe("rendered room navigation", () => {
     await expectPath("/rooms/create");
     expect(window.location.search).toBe("?mode=type-battle");
     expect(
-      await screen.findByRole("heading", { name: "Create Your Arena" }),
+      await screen.findByRole("heading", { name: "Create Room" }),
     ).toBeTruthy();
-    expect(
+    const quiz = screen.getByRole("button", { name: /CS Quiz/i });
+    const typing = screen.getByRole("button", { name: /Type Battle/i });
+    const geekCode = screen.getByRole("button", { name: /Geek Code/i });
+    const math = screen.getByRole("button", { name: /Math Duel/i });
+    const durationOptions = Array.from(
       screen
-        .getByRole("button", { name: /Type Battle/i })
-        .getAttribute("aria-pressed"),
+        .getByRole("group", { name: "Duration" })
+        .querySelectorAll("button"),
+    );
+    expect(quiz.hasAttribute("disabled")).toBe(false);
+    expect(typing.getAttribute("aria-pressed")).toBe("true");
+    expect(geekCode.hasAttribute("disabled")).toBe(true);
+    expect(math.hasAttribute("disabled")).toBe(false);
+    expect(durationOptions.map((option) => option.disabled)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    fireEvent.click(quiz);
+    expect(quiz.getAttribute("aria-pressed")).toBe("true");
+    expect(typing.getAttribute("aria-pressed")).toBe("false");
+    expect(durationOptions.map((option) => option.disabled)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "30s" }));
+    expect(
+      screen.getByRole("button", { name: "60s" }).getAttribute("aria-pressed"),
     ).toBe("true");
+    fireEvent.click(typing);
+    expect(durationOptions.map((option) => option.disabled)).toEqual([
+      false,
+      false,
+      false,
+    ]);
   });
 
   it("updates the host roster from an authoritative leave snapshot and ignores an older snapshot", async () => {
@@ -421,7 +585,7 @@ describe("rendered room navigation", () => {
   it("keeps natural match completion on the actual game results route", async () => {
     const socket = openAt("/room/ABC234/game", room("ABC234", "playing"));
     expect(
-      await screen.findByRole("heading", { name: "Type the stream" }),
+      await screen.findByRole("region", { name: "Type Battle arena" }),
     ).toBeTruthy();
 
     act(() => {

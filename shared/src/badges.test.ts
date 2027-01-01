@@ -9,6 +9,28 @@ const stats = (bestWpm: number, typeWins: number, quizWins = 0) => ({
 });
 
 describe("badge evaluation", () => {
+  it.each([1, 5, 10, 25, 50, 100])(
+    "awards Math Duel win badges at %i wins, once",
+    (wins) => {
+      const badge = BADGES.find(
+        (item) => item.mode === "math-duel" && item.threshold === wins,
+      )!;
+      const mathStats = (count: number) => ({
+        ...stats(0, 0),
+        winsByMode: { ...stats(0, 0).winsByMode, "math-duel": count },
+      });
+      expect(evaluateBadges(mathStats(wins - 1), [])).not.toContain(badge.id);
+      expect(evaluateBadges(mathStats(wins), [])).toContain(badge.id);
+      expect(evaluateBadges(mathStats(wins), [badge.id])).not.toContain(
+        badge.id,
+      );
+      expect(
+        evaluateBadges(mathStats(wins), []).every((id) =>
+          id.startsWith("badge_math_"),
+        ),
+      ).toBe(true);
+    },
+  );
   it("[B-01] does not award the 20 WPM badge below its threshold", () =>
     expect(evaluateBadges(stats(19, 0), [])).not.toContain("badge_speed_20"));
   it("[B-02] awards the 20 WPM badge at its threshold", () =>

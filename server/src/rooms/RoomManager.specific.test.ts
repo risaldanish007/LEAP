@@ -13,11 +13,11 @@ import {
 } from "./RoomManager.js";
 import { TypeBattleGame } from "../games/typeBattle.js";
 
-const options: RoomCreatePayload = {
+const options = {
   mode: "type-battle",
   size: 6,
   timerSeconds: 30,
-};
+} satisfies RoomCreatePayload;
 
 function player(index: number): RoomIdentity {
   return {
@@ -1099,7 +1099,7 @@ describe("specific room lifecycle coverage", () => {
   });
 
   it("[K-09] includes forfeited and left markers in the rendered result rows", () => {
-    const game = source("../../../client/src/pages/GamePage.tsx");
+    const game = source("../../../client/src/pages/Results.tsx");
     expect(game).toContain('{result.left ? " - Left" : ""}');
     expect(game).toContain('{result.forfeited ? " - Forfeited" : ""}');
   });

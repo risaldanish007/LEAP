@@ -22,6 +22,8 @@ import {
   type GameAnswerResult,
   type GameRound,
   type GameScores,
+  type GameProblem,
+  type GameMathResult,
   type ServerToClientEvents,
   type SocketError,
 } from "@leap/shared";
@@ -58,6 +60,8 @@ interface SocketContextValue {
   gameAnswerResult: GameAnswerResult | null;
   gameRound: GameRound | null;
   gameScores: GameScores | null;
+  gameProblem: GameProblem | null;
+  gameMathResult: GameMathResult | null;
   socketError: SocketError | null;
   connectionError: string | null;
   connected: boolean;
@@ -109,6 +113,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     useState<GameAnswerResult | null>(null);
   const [gameRound, setGameRound] = useState<GameRound | null>(null);
   const [gameScores, setGameScores] = useState<GameScores | null>(null);
+  const [gameProblem, setGameProblem] = useState<GameProblem | null>(null);
+  const [gameMathResult, setGameMathResult] = useState<GameMathResult | null>(
+    null,
+  );
   const [socketError, setSocketError] = useState<SocketError | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
@@ -133,6 +141,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     setGameAnswerResult(null);
     setGameRound(null);
     setGameScores(null);
+    setGameProblem(null);
+    setGameMathResult(null);
   }, []);
 
   useEffect(() => {
@@ -242,6 +252,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         setGameAnswerResult(null);
         setGameRound(null);
         setGameScores(null);
+        setGameProblem(null);
+        setGameMathResult(null);
       } else if (
         snapshot.status === "countdown" ||
         snapshot.status === "playing"
@@ -270,6 +282,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     nextSocket.on(SOCKET_EVENTS.gameAnswerResult, setGameAnswerResult);
     nextSocket.on(SOCKET_EVENTS.gameRound, setGameRound);
     nextSocket.on(SOCKET_EVENTS.gameScores, setGameScores);
+    nextSocket.on(SOCKET_EVENTS.gameProblem, setGameProblem);
+    nextSocket.on(SOCKET_EVENTS.gameMathResult, setGameMathResult);
     nextSocket.on(SOCKET_EVENTS.gameEnd, (result) => {
       setGameEnd(result);
       if (result.xpSaved) {
@@ -432,6 +446,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       gameAnswerResult,
       gameRound,
       gameScores,
+      gameProblem,
+      gameMathResult,
       socketError,
       connectionError,
       connected,
@@ -459,6 +475,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       gameAnswerResult,
       gameRound,
       gameScores,
+      gameProblem,
+      gameMathResult,
       socketError,
       connectionError,
       connected,

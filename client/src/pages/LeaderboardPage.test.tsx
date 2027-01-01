@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import type { LeaderboardEntry, LeaderboardResponse } from "@leap/shared";
+
+const { authState, getLeaderboardMock } = vi.hoisted(() => ({
+  authState: {
+    current: { session: { access_token: "leaderboard-test-token" } },
+  },
+  getLeaderboardMock: vi.fn(),
+}));
+
+vi.mock("../auth/AuthContext.js", () => ({
+  useAuth: () => authState.current,
+}));
+
+vi.mock("../lib/api.js", () => ({
+  getLeaderboard: getLeaderboardMock,
+}));
+
+import { LeaderboardPage } from "./LeaderboardPage.js";
+
+function entry(
+  rank: number,
+  username: string,
+  overrides: Partial<LeaderboardEntry> = {},
+): LeaderboardEntry {
+  return {
+    rank,
+    username,
+    domain: "python-dev",
+    level: rank + 4,
+    title: "Challenger",
+    xp: 1200 - rank * 10,
+    ...overrides,
+  };
+}
+
+function response(
+  top: LeaderboardEntry[],
+  me: LeaderboardResponse["me"],
+): LeaderboardResponse {
+  return { top, me };
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter>
+      <LeaderboardPage />
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  getLeaderboardMock.mockReset();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("LeaderboardPage", () => {
+  it("shows a skeleton, then the real ranked data and profile links", async () => {
+    let resolveBoard: (value: LeaderboardResponse) => void = () => undefined;
+    getLeaderboardMock.mockReturnValue(
+      new Promise<LeaderboardResponse>((resolve) => {
+        resolveBoard = resolve;
+      }),
+    );
+    renderPage();
+
+    expect(
+      screen.getByRole("status", { name: "Loading leaderboard entries" }),
+    ).toBeTruthy();
+    expect(document.querySelectorAll(".leaderboard-skeleton-row")).toHaveLength(
+      8,
+    );
+    expect(getLeaderboardMock).toHaveBeenCalledWith("leaderboard-test-token");
+
+    const first = entry(1, "TOP_PLAYER", {
+      domain: "mern",
+      level: 12,
+      xp: 900,
+    });
+    const second = entry(2, "ME_PLAYER", { level: 9, xp: 700 });
+    await act(async () => {
+      resolveBoard(
+        response([first, second], {
+          ...second,
+          rank: second.rank,
+          inTop: true,
+        }),
+      );
+    });
+
+    expect(
+      screen.getByRole("link", { name: "TOP_PLAYER" }).getAttribute("href"),
+    ).toBe("/profile/TOP_PLAYER");
+    expect(screen.getByRole("link", { name: "ME_PLAYER" })).toBeTruthy();
+    expect(screen.getByText("LVL 12")).toBeTruthy();
+    expect(screen.getByText("MERN")).toBeTruthy();
+    expect(screen.getByText("900")).toBeTruthy();
+    expect(
+      document.querySelector(".leaderboard-row.is-current"),
+    ).not.toBeNull();
+    expect(document.body.textContent?.indexOf("TOP_PLAYER")).toBeLessThan(
+      document.body.textContent?.indexOf("ME_PLAYER") ?? -1,
+    );
+  });
+
+  it("shows the existing empty and unranked states", async () => {
+    getLeaderboardMock.mockResolvedValueOnce(
+      response([], {
+        ...entry(1, "NEW_PLAYER", { xp: 0 }),
+        rank: null,
+        inTop: false,
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByText("Nobody is ranked yet.")).toBeTruthy();
+    expect(screen.getByText("Play a match to get ranked.")).toBeTruthy();
+  });
+
+  it("shows the API error and can retry successfully", async () => {
+    getLeaderboardMock
+      .mockRejectedValueOnce(new Error("Leaderboard unavailable"))
+      .mockResolvedValueOnce(
+        response([entry(1, "RECOVERED_PLAYER")], {
+          ...entry(1, "RECOVERED_PLAYER"),
+          rank: 1,
+          inTop: true,
+        }),
+      );
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    screen.getByRole("button", { name: "Try again" }).click();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("link", { name: "RECOVERED_PLAYER" }),
+      ).toBeTruthy(),
+    );
+  });
+});

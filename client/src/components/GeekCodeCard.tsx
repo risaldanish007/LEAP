@@ -1,6 +1,10 @@
 export function GeekCodeCard() {
   return (
-    <div className="group relative h-[28rem] w-full overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0e0e11] p-7 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.85)] select-none transition-colors duration-300 hover:border-white/[0.15]">
+    <div
+      aria-disabled="true"
+      className="arena-preview-card group relative h-[28rem] w-full overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0e0e11] p-7 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.85)] select-none transition-colors duration-300 hover:border-white/[0.15]"
+    >
+      <span className="arena-coming-soon">Coming soon</span>
       <div className="relative flex h-full flex-col items-center justify-center text-center">
         {/* Title row with framing braces and subtle centered slash */}
         <div className="relative flex items-center justify-center transition-transform duration-300 group-hover:-translate-y-1">
@@ -28,7 +32,7 @@ export function GeekCodeCard() {
             }}
             className="relative z-10 whitespace-nowrap text-3xl font-bold tracking-tight text-zinc-100"
           >
-            Geek Code
+            Code Battle
           </h3>
 
           {/* Right brace framing the title */}
@@ -48,8 +52,7 @@ export function GeekCodeCard() {
           }}
           className="relative z-10 mt-0 max-h-0 max-w-xs overflow-hidden text-sm leading-relaxed text-white opacity-0 transition-all duration-300 group-hover:mt-4 group-hover:max-h-24 group-hover:opacity-100"
         >
-          Challenge your friends to test your skills with common LeetCode
-          questions.
+          Challenge your friends to solve classic coding problems.
         </p>
       </div>
     </div>

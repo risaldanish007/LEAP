@@ -61,6 +61,8 @@ export function TypingArenaCard() {
     ripple.style.setProperty("--ripple-x", `${x.toFixed(1)}px`);
     ripple.style.setProperty("--ripple-y", `${y.toFixed(1)}px`);
 
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
     ripple.animate(
       [
         { "--ripple-r": "0px", opacity: 1 },
@@ -107,6 +109,7 @@ export function TypingArenaCard() {
 
   useEffect(() => {
     if (!isHovered) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const interval = window.setInterval(() => {
       setChars((prev) =>

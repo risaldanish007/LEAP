@@ -8,6 +8,8 @@ import { createProductionRoomSocketServer } from "./rooms/socketServer.js";
 import { TypeBattleGame } from "./games/typeBattle.js";
 import { CsQuizGame, loadQuizQuestions } from "./games/csQuiz.js";
 import { MatchSaveService } from "./games/saveMatch.js";
+import { MathDuelGame } from "./games/mathDuel.js";
+import { loadBadgeStats } from "./lib/badgeStats.js";
 import { profileRouter } from "./routes/profile.js";
 import { badgesRouter } from "./routes/badges.js";
 
@@ -15,15 +17,7 @@ const app = express();
 const httpServer = createServer(app);
 const clientOrigin = process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
 const matchSaveService = new MatchSaveService(supabaseAdmin, async (userId) => {
-  const { data: statsData, error: statsError } = await supabaseAdmin.rpc(
-    "leap_user_badge_stats",
-    { p_user_id: userId },
-  );
-  if (statsError) throw statsError;
-  const stats = statsData as {
-    bestWpm: number;
-    winsByMode: { "type-battle": number; "cs-quiz": number };
-  };
+  const stats = await loadBadgeStats(supabaseAdmin, userId);
   const { data: earnedRows, error: earnedError } = await supabaseAdmin
     .from("user_badges")
     .select("badge_id")
@@ -50,9 +44,11 @@ const matchSaveService = new MatchSaveService(supabaseAdmin, async (userId) => {
 const quizQuestions = loadQuizQuestions();
 const roomManager = new RoomManager({
   gameFactory: (mode, events) =>
-    mode === "cs-quiz"
-      ? new CsQuizGame(events, quizQuestions)
-      : new TypeBattleGame(events),
+    mode === "math-duel"
+      ? new MathDuelGame(events)
+      : mode === "cs-quiz"
+        ? new CsQuizGame(events, quizQuestions)
+        : new TypeBattleGame(events),
   saveMatch: (input) => matchSaveService.save(input),
 });
 await createProductionRoomSocketServer(httpServer, clientOrigin, roomManager);

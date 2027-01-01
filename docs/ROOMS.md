@@ -6,7 +6,7 @@ The source of truth for how rooms behave in LEAP (2, 4, and 6 player rooms). If 
 
 ## 1. Model
 
-- Capacity: 2, 4, or 6. Held (reconnecting) seats count toward capacity.
+- Capacity: 2, 4, or 6 for Type Battle/CS Quiz; Math Duel is strictly 2. Held (reconnecting) seats count toward capacity. Math Duel uses the same 30/60/120-second duration options as Type Battle.
 - Status: `lobby -> countdown -> playing -> results -> lobby`, plus `countdown -> lobby` on cancel. Nothing else.
 - Settings (mode, size, timer) are fixed when the room is created. To change them, make a new room.
 - A member has: userId, username, level, domain, joinOrder, host flag, `connected` or `reconnecting`, and in a match a `forfeited` flag.
@@ -81,7 +81,7 @@ Server to client: `room:state` (full snapshot with `roomId` and `version`), `roo
 |---|---|---|
 | B-01 | Double click, or two tabs create at once | Exactly one room. The other call gets `ALREADY_IN_ROOM` |
 | B-02 | User is already in a room (any status) | `ALREADY_IN_ROOM`. Never returns or resumes the existing room |
-| B-03 | Invalid size, mode, or timer (including a timer for CS Quiz) | `INVALID`, no room created |
+| B-03 | Invalid size, mode, or timer (including a timer for CS Quiz or Math Duel size other than 2) | `INVALID`, no room created |
 | B-04 | Code collision or a code in cooldown | Generate again until unique and not in cooldown |
 | B-05 | 200 rooms already exist | `SERVER_BUSY` |
 | B-06 | More than 5 creations per minute | `RATE_LIMITED` |
@@ -162,7 +162,7 @@ Server to client: `room:state` (full snapshot with `roomId` and `version`), `roo
 | G-04 | Countdown completes | Exactly once. One game is created. Timers are single |
 | G-05 | Members drop below 2 during countdown | Cancel to lobby with a message |
 | G-06 | Join attempt during countdown | `ROOM_STARTED` |
-| G-07 | Start works for every capacity | 2, 4, and 6 |
+| G-07 | Start works for every supported capacity | Type Battle/CS Quiz: 2, 4, and 6; Math Duel: 2 |
 | G-08 | Host starts a new match after opening rematch | The requester enters the new match; other members' old results are dismissed when the match starts |
 
 ### H. Playing
@@ -177,7 +177,7 @@ Server to client: `room:state` (full snapshot with `roomId` and `version`), `roo
 | H-06 | Several players forfeit in the same tick | The match ends once |
 | H-07 | Game timer end and a leave in the same tick | Finalized once. Results saved once |
 | H-08 | Host leaves mid-match | Host role passes. The game is unaffected |
-| H-09 | Reconnect mid-match | Receives the full current game view (typing text position, or quiz question and timer) |
+| H-09 | Reconnect mid-match | Receives the full current game view (typing text position, quiz question and timer, or Math Duel current problem, both scores, streak/multiplier, deadline and active freeze; no replayed countdown during play) |
 | H-10 | Everyone but one is removed at once | One winner by default, one save |
 | H-11 | A player who forfeited but still has a live socket sends game input | Input is ignored, and the player receives no further private game prompts |
 
@@ -242,3 +242,5 @@ Server to client: `room:state` (full snapshot with `roomId` and `version`), `roo
 | M-02 | Restart or deploy during a match | Players see "Room ended". No XP is saved for unfinished matches |
 | M-03 | Cold start | Client shows "Connecting, the server may be waking up" |
 | M-04 | Logging | Server logs one structured line per room change (event, roomId, code, userId, version, reason). Never tokens or keys |
+
+Math Duel uses all existing countdown cancellation, grace, host handoff, forfeit, result-retention, and rematch rules above. No mode-specific room state machine or navigation is added. Current problems carry match/problem/attempt identities so delayed submissions from old state cannot score.

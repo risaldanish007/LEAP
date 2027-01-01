@@ -11,6 +11,7 @@ import {
   roomStartSchema,
   gameProgressRequestSchema,
   gameAnswerSchema,
+  mathAnswerSchema,
   type ClientToServerEvents,
   type ServerToClientEvents,
   type SocketErrorCode,
@@ -352,10 +353,11 @@ export function createSocketServer(
     });
 
     socket.on(SOCKET_EVENTS.gameAnswer, (payload) => {
+      const mode = roomManager.getRoomForUser(identity.userId)?.mode;
       const parsed = parseIncoming(
         socket,
         rateLimit,
-        gameAnswerSchema,
+        mode === "math-duel" ? mathAnswerSchema : gameAnswerSchema,
         payload,
       );
       if (parsed)
@@ -705,6 +707,8 @@ async function joinAndSendCurrentState(
   if (view?.countdown)
     socket.emit(SOCKET_EVENTS.gameCountdown, view.countdown as never);
   if (view?.text) socket.emit(SOCKET_EVENTS.gameText, view.text as never);
+  if (view?.problem)
+    socket.emit(SOCKET_EVENTS.gameProblem, view.problem as never);
   if (view?.progress)
     socket.emit(SOCKET_EVENTS.gameProgress, view.progress as never);
   if (view?.question)

@@ -100,6 +100,7 @@ export function quizDifficultyForQuestion(number: number): QuizDifficulty {
 
 interface ScoreEntry {
   points: number;
+  correctAnswers: number;
   reachedAt: number;
   forfeited: boolean;
 }
@@ -147,6 +148,7 @@ export class CsQuizGame implements Game {
       this.players.set(player.userId, player);
       this.scores.set(player.userId, {
         points: 0,
+        correctAnswers: 0,
         reachedAt: startsAt,
         forfeited: false,
       });
@@ -345,9 +347,10 @@ export class CsQuizGame implements Game {
       winnerId && !suddenDeath
         ? QUIZ_POINTS[this.currentQuestion.difficulty]
         : 0;
-    if (winnerId && pointsAwarded > 0) {
+    if (winnerId) {
       const winner = this.scores.get(winnerId);
       if (winner) {
+        winner.correctAnswers += 1;
         winner.points += pointsAwarded;
         winner.reachedAt = now;
       }
@@ -399,6 +402,7 @@ export class CsQuizGame implements Game {
       players: [...this.scores.entries()].map(([userId, score]) => ({
         userId,
         points: score.points,
+        correctAnswers: score.correctAnswers,
       })),
     };
   }

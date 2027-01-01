@@ -1,17 +1,49 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   GAME_MODES,
   ROOM_SIZES,
   SOCKET_EVENTS,
   TIMER_OPTIONS,
+  type GameMode,
+  type RoomCreatePayload,
 } from "@leap/shared";
+import { ArrowLeft, ArrowRight, Check, Clock, Users } from "lucide-react";
 import { useAuth } from "../auth/AuthContext.js";
 import { useSocket } from "../socket/SocketProvider.js";
 import { runRoomAction } from "../socket/roomActions.js";
+import { useGlobalLoading } from "../components/GlobalLoader.js";
 import "./CreateRoomPage.css";
 
+const MODE_CARDS = [
+  {
+    id: "cs-quiz",
+    title: "CS Quiz",
+    image: "/LEAP_ASSETS/images/button-bg/cs_battle_button_bg.png",
+    imagePosition: "center 32%",
+  },
+  {
+    id: "type-battle",
+    title: "Type Battle",
+    image: "/LEAP_ASSETS/images/button-bg/type_battle_button_bg.png",
+    imagePosition: "center 70%",
+  },
+  {
+    id: "geek-code",
+    title: "Geek Code",
+    image: "/LEAP_ASSETS/images/button-bg/code_battle_button_bg.png",
+    imagePosition: "center 52%",
+  },
+  {
+    id: "math-duel",
+    title: "Math Duel",
+    image: "/LEAP_ASSETS/images/button-bg/math_duel_button_bg.png",
+    imagePosition: "center 52%",
+  },
+] as const;
+
 export function CreateRoomPage() {
+  const beginGlobalLoading = useGlobalLoading();
   const { session } = useAuth();
   const [searchParams] = useSearchParams();
   const {
@@ -25,8 +57,9 @@ export function CreateRoomPage() {
     acceptRoomSnapshot,
   } = useSocket();
   const [size, setSize] = useState<(typeof ROOM_SIZES)[number]>(2);
-  const [mode, setMode] = useState<"type-battle" | "cs-quiz">(
-    searchParams.get("mode") === "cs-quiz" ? "cs-quiz" : "type-battle",
+  const [mode, setMode] = useState<GameMode>(
+    GAME_MODES.find((mode) => mode.id === searchParams.get("mode"))?.id ??
+      "type-battle",
   );
   const [timerSeconds, setTimerSeconds] =
     useState<(typeof TIMER_OPTIONS)[number]>(60);
@@ -52,195 +85,217 @@ export function CreateRoomPage() {
     setActionError("");
     setActionErrorCode(null);
     setCreating(true);
-    const options =
+    const finishGlobalLoading = beginGlobalLoading();
+    const options: RoomCreatePayload =
       mode === "cs-quiz"
         ? { mode, size, timerSeconds: null }
-        : { mode, size, timerSeconds };
-    const outcome = await runRoomAction(
-      socket,
-      (timeoutMs) =>
-        socket
-          .timeout(timeoutMs)
-          .emitWithAck(SOCKET_EVENTS.roomCreate, options),
-      (timeoutMs) =>
-        socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
-      { type: "create", userId: session?.user.id ?? "" },
-    );
-    setCreating(false);
-    if (outcome.kind === "unknown") {
-      if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
-      setActionError(outcome.message);
-      return;
+        : mode === "math-duel"
+          ? { mode, size: 2, timerSeconds }
+          : { mode, size, timerSeconds };
+    try {
+      const outcome = await runRoomAction(
+        socket,
+        (timeoutMs) =>
+          socket
+            .timeout(timeoutMs)
+            .emitWithAck(SOCKET_EVENTS.roomCreate, options),
+        (timeoutMs) =>
+          socket.timeout(timeoutMs).emitWithAck(SOCKET_EVENTS.roomSync),
+        { type: "create", userId: session?.user.id ?? "" },
+      );
+      if (outcome.kind === "unknown") {
+        if (outcome.snapshot) acceptRoomSnapshot(outcome.snapshot);
+        setActionError(outcome.message);
+        return;
+      }
+      if (outcome.kind === "recovered") {
+        acceptRoomSnapshot(outcome.snapshot);
+        requestRoomNavigation(outcome.snapshot.code);
+        return;
+      }
+      const result = outcome.result;
+      if (!result.ok) {
+        setActionError(result.message);
+        setActionErrorCode(result.code);
+        return;
+      }
+      acceptRoomSnapshot(result.snapshot);
+      requestRoomNavigation(result.code);
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : "Could not create the room.",
+      );
+    } finally {
+      setCreating(false);
+      finishGlobalLoading();
     }
-    if (outcome.kind === "recovered") {
-      acceptRoomSnapshot(outcome.snapshot);
-      requestRoomNavigation(outcome.snapshot.code);
-      return;
-    }
-    const result = outcome.result;
-    if (!result.ok) {
-      setActionError(result.message);
-      setActionErrorCode(result.code);
-      return;
-    }
-    acceptRoomSnapshot(result.snapshot);
-    requestRoomNavigation(result.code);
   }
 
   const errorMessage = actionError || socketError?.message || connectionError;
+
   return (
     <main className="arena-page create-page">
+      <div aria-hidden="true" className="create-background-grid" />
+      <div aria-hidden="true" className="create-background-glow" />
+
       <div className="create-layout">
         <section aria-labelledby="create-page-title" className="create-config">
-          <Link className="create-back-link" to="/">
-            <span aria-hidden="true">←</span> Back to Arena
-          </Link>
-
-          <div className="create-intro">
-            <p className="create-eyebrow">
-              <span aria-hidden="true" />
-              Arena setup / 01
-            </p>
-            <h1 id="create-page-title">Create Your Arena</h1>
-            <p>
-              Set the rules. Invite your friends. Let the competition begin.
-            </p>
+          <div className="create-topbar">
+            <Link className="create-back-link" to="/">
+              <ArrowLeft aria-hidden="true" size={16} />
+              Back to Arenas
+            </Link>
+            <span aria-label="LEAP" className="create-wordmark">
+              LEAP
+            </span>
           </div>
 
-          <div className="create-settings">
+          <header className="create-intro">
+            <div className="create-intro-badge">
+              <span aria-hidden="true" />
+              <span>Room Configuration</span>
+            </div>
+            <h1 id="create-page-title">Create Room</h1>
+            <p>Configure your arena parameters and invite competitors.</p>
+          </header>
+
+          <form
+            className="create-form-panel"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void createRoom();
+            }}
+          >
             <section
               aria-labelledby="create-mode-title"
-              className="create-setting-group"
+              className="create-mode-section"
             >
-              <div className="create-group-heading">
-                <div>
-                  <p className="create-step-label">01 / Game</p>
-                  <h2 id="create-mode-title">Choose a mode</h2>
-                </div>
-                <span aria-hidden="true" className="create-group-index">
-                  A
-                </span>
-              </div>
+              <h2 className="create-field-label" id="create-mode-title">
+                Arena Mode
+              </h2>
               <div className="create-mode-grid">
-                {GAME_MODES.map((gameMode) => (
-                  <ChoiceCard
-                    description={
-                      gameMode.id === "type-battle"
-                        ? "Race through the same word stream."
-                        : "Answer the same questions to score."
-                    }
-                    key={gameMode.id}
-                    selected={mode === gameMode.id}
-                    title={gameMode.name}
-                    onClick={() => setMode(gameMode.id)}
-                  />
-                ))}
-                {["Math Duel", "Code Battle"].map((name) => (
-                  <ChoiceCard disabled key={name} title={name} />
-                ))}
+                {MODE_CARDS.map((card) => {
+                  const supportedMode = GAME_MODES.find(
+                    (gameMode) => gameMode.id === card.id,
+                  );
+                  const selected = Boolean(
+                    supportedMode && mode === supportedMode.id,
+                  );
+
+                  return (
+                    <ModeCard
+                      disabled={!supportedMode}
+                      image={card.image}
+                      imagePosition={card.imagePosition}
+                      key={card.id}
+                      selected={selected}
+                      title={supportedMode?.name ?? card.title}
+                      onClick={() => {
+                        if (supportedMode) setMode(supportedMode.id);
+                      }}
+                    />
+                  );
+                })}
               </div>
             </section>
 
-            {mode === "type-battle" && (
+            <div className="create-room-options">
               <ChoiceGroup
-                hint="How many challengers can enter this room?"
-                label="Room capacity"
+                disabled={mode === "math-duel"}
+                icon={<Users aria-hidden="true" size={15} />}
+                label={
+                  mode === "math-duel"
+                    ? "Max Players (Math Duel is 1v1)"
+                    : "Max Players"
+                }
                 options={ROOM_SIZES}
-                renderLabel={(value) => `${value} players`}
-                selected={size}
+                renderLabel={(value) => String(value)}
+                selected={mode === "math-duel" ? 2 : size}
                 onSelect={setSize}
-                step="02 / Capacity"
               />
+              <ChoiceGroup
+                disabled={mode === "cs-quiz"}
+                icon={<Clock aria-hidden="true" size={15} />}
+                label="Duration"
+                options={TIMER_OPTIONS}
+                renderLabel={(value) => `${value}s`}
+                selected={timerSeconds}
+                onSelect={setTimerSeconds}
+              />
+            </div>
+
+            {errorMessage && <ErrorMessage message={errorMessage} />}
+            {actionErrorCode === "ALREADY_IN_ROOM" && room && (
+              <Link
+                className="create-current-room-link"
+                to={`/room/${room.code}`}
+              >
+                Open your current room ({room.code})
+                <ArrowRight aria-hidden="true" size={14} />
+              </Link>
             )}
-            <ChoiceGroup
-              hint={
-                mode === "cs-quiz"
-                  ? "CS Quiz rounds use their existing question timer."
-                  : "Choose how long each Type Battle match runs."
-              }
-              label="Match duration"
-              options={TIMER_OPTIONS}
-              renderLabel={(value) => `${value} seconds`}
-              selected={timerSeconds}
-              onSelect={setTimerSeconds}
-              step={mode === "type-battle" ? "03 / Duration" : "02 / Duration"}
-            />
-          </div>
 
-          {errorMessage && <ErrorMessage message={errorMessage} />}
-          {actionErrorCode === "ALREADY_IN_ROOM" && room && (
-            <Link
-              className="create-current-room-link"
-              to={`/room/${room.code}`}
-            >
-              Open your current room ({room.code})
-              <span aria-hidden="true">↗</span>
-            </Link>
-          )}
-
-          <div className="create-submit-row">
-            <button
-              className="create-submit-button"
-              disabled={!connected || creating}
-              onClick={createRoom}
-              type="button"
-            >
-              <span>{creating ? "Creating arena..." : "Create room"}</span>
-              {creating ? (
-                <span aria-hidden="true" className="create-spinner" />
-              ) : (
-                <span aria-hidden="true" className="create-submit-arrow">
-                  →
-                </span>
+            <div className="create-submit-row">
+              <button
+                className="create-submit-button"
+                disabled={!connected || creating}
+                type="submit"
+              >
+                <span>{creating ? "Creating arena..." : "Create room"}</span>
+                {creating ? (
+                  <span aria-hidden="true" className="create-spinner" />
+                ) : null}
+              </button>
+              {!connected && !connectionError && (
+                <p aria-live="polite" className="create-connection-message">
+                  Connecting, the server may be waking up...
+                </p>
               )}
-            </button>
-            {!connected && !connectionError && (
-              <p aria-live="polite" className="create-connection-message">
-                Connecting, the server may be waking up...
-              </p>
-            )}
-          </div>
+            </div>
+          </form>
         </section>
       </div>
     </main>
   );
 }
 
-function ChoiceCard({
+function ModeCard({
   title,
-  description,
-  selected = false,
-  disabled = false,
+  image,
+  imagePosition,
+  selected,
+  disabled,
   onClick,
 }: {
   title: string;
-  description?: string;
-  selected?: boolean;
-  disabled?: boolean;
-  onClick?: () => void;
+  image: string;
+  imagePosition: string;
+  selected: boolean;
+  disabled: boolean;
+  onClick: () => void;
 }) {
   return (
     <button
       aria-pressed={selected}
-      className={`create-mode-card arena-choice-card w-full rounded-xl border p-4 text-left ${
-        selected
-          ? "border-cyan-300 bg-cyan-300/10 text-white"
-          : "border-slate-800 bg-slate-900 text-slate-500"
-      } ${disabled ? "opacity-50" : ""}`}
+      className="create-mode-card"
       disabled={disabled}
       onClick={onClick}
       type="button"
     >
+      <span
+        aria-hidden="true"
+        className={`create-mode-image ${selected ? "is-selected" : ""}`}
+        style={{
+          backgroundImage: `url("${image}")`,
+          backgroundPosition: imagePosition,
+        }}
+      />
       <span className="create-mode-title">{title}</span>
-      {description && (
-        <span className="create-mode-description">{description}</span>
-      )}
-      {disabled && <span className="create-mode-status">Coming soon</span>}
-      {!disabled && (
-        <span aria-hidden="true" className="create-mode-check">
-          {selected ? "✓" : "+"}
-        </span>
-      )}
+      {disabled ? (
+        <span className="create-mode-status">Coming Soon</span>
+      ) : selected ? (
+        <Check aria-hidden="true" className="create-mode-check" size={17} />
+      ) : null}
     </button>
   );
 }
@@ -249,49 +304,42 @@ function ChoiceGroup<T extends number>({
   label,
   options,
   selected,
+  disabled = false,
   onSelect,
   renderLabel,
-  hint,
-  step,
+  icon,
 }: {
   label: string;
   options: readonly T[];
   selected: T;
+  disabled?: boolean;
   onSelect: (value: T) => void;
   renderLabel: (value: T) => string;
-  hint?: string;
-  step?: string;
+  icon: ReactNode;
 }) {
   return (
-    <fieldset className="create-setting-group">
-      <legend className="create-group-heading create-choice-legend">
-        <div>
-          {step && <p className="create-step-label">{step}</p>}
-          <span className="create-group-title">{label}</span>
-          {hint && <p className="create-setting-hint">{hint}</p>}
-        </div>
-        <span aria-hidden="true" className="create-group-index">
-          {selected}
-        </span>
+    <fieldset className="create-choice-group">
+      <legend className="create-field-label">
+        {icon}
+        {label}
       </legend>
       <div className="create-choice-row">
         {options.map((option) => (
           <button
             aria-pressed={selected === option}
-            className={`create-choice-option arena-choice-option rounded-xl border px-4 py-3 text-sm font-medium ${
-              selected === option
-                ? "border-cyan-300 bg-cyan-300/10 text-cyan-200"
-                : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
-            }`}
+            className="create-choice-option"
+            disabled={disabled}
             key={option}
             onClick={() => onSelect(option)}
             type="button"
           >
-            <span>{renderLabel(option)}</span>
+            {renderLabel(option)}
             {selected === option && (
-              <span aria-hidden="true" className="create-choice-mark">
-                ✓
-              </span>
+              <Check
+                aria-hidden="true"
+                className="create-choice-mark"
+                size={14}
+              />
             )}
           </button>
         ))}
@@ -302,11 +350,7 @@ function ChoiceGroup<T extends number>({
 
 function ErrorMessage({ message }: { message: string }) {
   return (
-    <p
-      aria-live="polite"
-      className="create-error arena-feedback--error mt-5 rounded-xl border border-rose-900 bg-rose-950/70 px-4 py-3 text-sm text-rose-200"
-      role="alert"
-    >
+    <p aria-live="polite" className="create-error" role="alert">
       {message}
     </p>
   );

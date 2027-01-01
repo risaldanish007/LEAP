@@ -1,0 +1,9 @@
+
+> leap@0.1.0 lint
+> node scripts/check-encoding.mjs && node scripts/check-rooms-spec.mjs && node scripts/check-auth-spec.mjs && eslint client server shared eslint.config.mjs && prettier --check package.json client server shared
+
+Encoding check passed.
+Room spec test-name check passed (121 case IDs).
+Auth spec test-name check passed (54 case IDs).
+Checking formatting...
+All matched files use Prettier code style!

@@ -176,10 +176,18 @@ export const BADGES: BadgeDefinition[] = [
     "solves",
   ),
 ];
-export const AWARDABLE_BADGE_MODES = ["type-battle", "cs-quiz"] as const;
+export const AWARDABLE_BADGE_MODES = [
+  "type-battle",
+  "cs-quiz",
+  "math-duel",
+] as const;
 export interface BadgeStats {
   bestWpm: number;
-  winsByMode: { "type-battle": number; "cs-quiz": number };
+  winsByMode: {
+    "type-battle": number;
+    "cs-quiz": number;
+    "math-duel"?: number;
+  };
 }
 export function evaluateBadges(
   stats: BadgeStats,
@@ -194,7 +202,7 @@ export function evaluateBadges(
       !earned.has(badge.id) &&
       (badge.requirementType === "best_wpm"
         ? stats.bestWpm >= badge.threshold
-        : stats.winsByMode[badge.mode as "type-battle" | "cs-quiz"] >=
-          badge.threshold),
+        : (stats.winsByMode[badge.mode as keyof BadgeStats["winsByMode"]] ??
+            0) >= badge.threshold),
   ).map((badge) => badge.id);
 }

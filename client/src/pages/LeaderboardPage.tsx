@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ArrowLeft } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
   DOMAINS,
@@ -7,6 +8,7 @@ import {
 } from "@leap/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import { getLeaderboard } from "../lib/api.js";
+import "./LeaderboardPage.css";
 
 export function LeaderboardPage() {
   const { session } = useAuth();
@@ -40,106 +42,142 @@ export function LeaderboardPage() {
       : null;
 
   return (
-    <main className="mx-auto min-h-screen max-w-5xl px-5 pb-12 pt-28 sm:px-10 sm:pt-32">
-      <div className="rounded-3xl border border-white/10 bg-slate-900/65 p-5 shadow-2xl shadow-black/25 backdrop-blur-xl sm:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+    <main className="leaderboard-page">
+      <div aria-hidden="true" className="leaderboard-background-grid" />
+      <div aria-hidden="true" className="leaderboard-background-glow" />
+      <div className="leaderboard-layout">
+        <div className="leaderboard-topbar">
+          <Link className="leaderboard-back-link" to="/">
+            <ArrowLeft aria-hidden="true" size={16} />
+            Back to Home
+          </Link>
+          <span aria-label="LEAP" className="leaderboard-wordmark">
+            LEAP
+          </span>
+        </div>
+
+        <header className="leaderboard-heading">
           <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
-              Global leaderboard
-            </p>
-            <h1 className="mt-3 text-3xl font-bold text-white sm:text-4xl">
-              Top players
+            <span className="leaderboard-eyebrow">Overall</span>
+            <h1>
+              {loading ? (
+                <span
+                  aria-hidden="true"
+                  className="leaderboard-skeleton leaderboard-skeleton-title"
+                />
+              ) : (
+                "LEADERBOARD"
+              )}
             </h1>
-            <p className="mt-2 text-sm text-slate-400">
-              Players ranked by total XP.
+            <p>
+              {loading ? (
+                <span
+                  aria-hidden="true"
+                  className="leaderboard-skeleton leaderboard-skeleton-subtitle"
+                />
+              ) : (
+                "Players ranked by total XP."
+              )}
             </p>
           </div>
           <button
-            className="rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/10 disabled:cursor-wait disabled:opacity-60"
+            className="leaderboard-refresh"
             disabled={loading}
             onClick={() => void loadBoard()}
             type="button"
           >
             {loading ? "Refreshing..." : "Refresh"}
           </button>
-        </div>
+        </header>
 
-        {loading && (
-          <p
-            aria-live="polite"
-            className="mt-8 rounded-2xl border border-white/10 bg-slate-950/50 p-6 text-slate-300"
-          >
-            Loading leaderboard...
-          </p>
-        )}
-        {!loading && error && (
-          <div
-            className="mt-8 rounded-2xl border border-rose-300/20 bg-rose-400/5 p-6"
-            role="alert"
-          >
-            <p className="text-rose-200">{error}</p>
-            <button
-              className="mt-3 text-sm font-semibold text-cyan-300 hover:text-cyan-200"
-              onClick={() => void loadBoard()}
-              type="button"
-            >
-              Try again
-            </button>
-          </div>
-        )}
-        {!loading && !error && board && board.top.length === 0 && (
-          <p className="mt-8 rounded-2xl border border-white/10 bg-slate-950/50 p-6 text-slate-300">
-            Nobody is ranked yet.
-          </p>
-        )}
-        {!loading && !error && board && board.top.length > 0 && (
-          <div className="mt-8 overflow-hidden rounded-2xl border border-white/10">
-            <div className="hidden grid-cols-[4rem_minmax(8rem,1fr)_minmax(8rem,1fr)_5rem_7rem] gap-4 bg-white/5 px-5 py-3 text-xs font-semibold uppercase tracking-wider text-slate-400 sm:grid">
-              <span>Rank</span>
-              <span>Player</span>
-              <span>Domain</span>
-              <span>Level</span>
-              <span className="text-right">XP</span>
+        <section
+          aria-busy={loading}
+          aria-label="Overall rankings"
+          className="leaderboard-table"
+        >
+          {!loading && !error && board && board.top.length > 0 && (
+            <LeaderboardRows
+              entries={board.top}
+              currentUsername={me?.inTop ? me.username : null}
+            />
+          )}
+          {loading && <LeaderboardSkeleton />}
+          {!loading && error && (
+            <div className="leaderboard-message leaderboard-error" role="alert">
+              <p>{error}</p>
+              <button
+                className="leaderboard-retry"
+                onClick={() => void loadBoard()}
+                type="button"
+              >
+                Try again
+              </button>
             </div>
-            <ol className="divide-y divide-white/10">
-              {board.top.map((entry) => (
-                <LeaderboardRow
-                  entry={entry}
-                  highlighted={
-                    me?.inTop === true && me.username === entry.username
-                  }
-                  key={entry.rank}
-                />
-              ))}
-            </ol>
-          </div>
-        )}
+          )}
+          {!loading && !error && board && board.top.length === 0 && (
+            <p className="leaderboard-message">Nobody is ranked yet.</p>
+          )}
+        </section>
 
         {!loading && !error && pinnedPlayer && (
           <section
             aria-label="Your leaderboard position"
-            className="mt-5 rounded-2xl border border-cyan-300/25 bg-cyan-300/5 p-4 sm:p-5"
+            className="leaderboard-pinned"
           >
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-cyan-200">
+            <p className="leaderboard-pinned-label">
               Your rank: #{pinnedPlayer.rank}
             </p>
-            <LeaderboardRow entry={pinnedPlayer} highlighted />
+            <table
+              aria-label="Your leaderboard ranking"
+              className="leaderboard-table-grid leaderboard-pinned-table"
+            >
+              <tbody className="leaderboard-rows">
+                <LeaderboardRow entry={pinnedPlayer} highlighted />
+              </tbody>
+            </table>
           </section>
         )}
         {!loading && !error && me?.xp === 0 && (
-          <p className="mt-5 rounded-2xl border border-cyan-300/20 bg-cyan-300/5 p-4 text-sm font-medium text-cyan-100">
-            Play a match to get ranked.
-          </p>
+          <p className="leaderboard-unranked">Play a match to get ranked.</p>
         )}
-
-        <Link
-          className="mt-7 inline-flex text-sm font-semibold text-cyan-300 hover:text-cyan-200"
-          to="/"
-        >
-          &lt;- Back home
-        </Link>
       </div>
     </main>
+  );
+}
+
+function LeaderboardRows({
+  entries,
+  currentUsername,
+}: {
+  entries: LeaderboardEntry[];
+  currentUsername: string | null;
+}) {
+  return (
+    <table
+      aria-label="Leaderboard player rankings"
+      className="leaderboard-table-grid"
+    >
+      <thead>
+        <tr className="leaderboard-table-heading">
+          <th scope="col">Rank</th>
+          <th scope="col">Player</th>
+          <th scope="col">Level</th>
+          <th scope="col">Domain</th>
+          <th className="leaderboard-xp-heading" scope="col">
+            XP
+          </th>
+        </tr>
+      </thead>
+      <tbody className="leaderboard-rows">
+        {entries.map((entry) => (
+          <LeaderboardRow
+            entry={entry}
+            highlighted={currentUsername === entry.username}
+            key={entry.rank}
+          />
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -151,46 +189,96 @@ function LeaderboardRow({
   highlighted: boolean;
 }) {
   const domain = DOMAINS.find((item) => item.id === entry.domain);
-  const medal =
+  const rankTone =
     entry.rank === 1
-      ? "border-amber-300/40 bg-amber-300/10 text-amber-200"
+      ? "is-gold"
       : entry.rank === 2
-        ? "border-slate-300/40 bg-slate-300/10 text-slate-100"
+        ? "is-silver"
         : entry.rank === 3
-          ? "border-orange-400/40 bg-orange-400/10 text-orange-200"
-          : "border-white/10 bg-slate-950/40 text-slate-300";
+          ? "is-bronze"
+          : "";
 
   return (
-    <li
-      className={`grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-4 sm:grid-cols-[4rem_minmax(8rem,1fr)_minmax(8rem,1fr)_5rem_7rem] sm:gap-4 sm:px-5 ${highlighted ? "bg-cyan-300/10" : "bg-slate-950/25"}`}
+    <tr className={`leaderboard-row${highlighted ? " is-current" : ""}`}>
+      <td className={`leaderboard-rank ${rankTone}`}>
+        #{String(entry.rank).padStart(2, "0")}
+      </td>
+      <td className="leaderboard-player">
+        <span aria-hidden="true" className="leaderboard-avatar">
+          {entry.username.slice(0, 2).toUpperCase()}
+        </span>
+        <div className="leaderboard-player-details">
+          <div className="leaderboard-player-name-line">
+            <Link
+              className="leaderboard-player-name"
+              to={`/profile/${encodeURIComponent(entry.username)}`}
+            >
+              {entry.username}
+            </Link>
+            {highlighted && <span className="leaderboard-you">You</span>}
+          </div>
+          <span className="leaderboard-player-title">{entry.title}</span>
+          <span className="leaderboard-mobile-meta">
+            {domain?.name ?? entry.domain} · Level {entry.level} ·{" "}
+            {entry.xp.toLocaleString()} XP
+          </span>
+        </div>
+      </td>
+      <td className="leaderboard-level">LVL {entry.level}</td>
+      <td className="leaderboard-domain">{domain?.name ?? entry.domain}</td>
+      <td className="leaderboard-xp">{entry.xp.toLocaleString()}</td>
+    </tr>
+  );
+}
+
+function LeaderboardSkeleton() {
+  return (
+    <div
+      aria-label="Loading leaderboard entries"
+      className="leaderboard-loading"
+      role="status"
     >
-      <span
-        className={`flex size-10 items-center justify-center rounded-xl border text-sm font-bold ${medal}`}
-      >
-        #{entry.rank}
-      </span>
-      <div className="min-w-0">
-        <Link
-          className="block truncate font-semibold text-white transition-colors hover:text-slate-300"
-          to={`/profile/${encodeURIComponent(entry.username)}`}
-        >
-          {entry.username}
-        </Link>
-        <p className="text-xs text-slate-400">{entry.title}</p>
-        <p className="mt-1 text-xs text-slate-400 sm:hidden">
-          {domain?.name ?? entry.domain} | Level {entry.level} |{" "}
-          {entry.xp.toLocaleString()} XP
-        </p>
-      </div>
-      <span className="hidden truncate text-sm text-slate-300 sm:block">
-        {domain?.name ?? entry.domain}
-      </span>
-      <span className="hidden text-sm text-slate-300 sm:block">
-        {entry.level}
-      </span>
-      <span className="hidden text-right text-sm font-semibold text-white sm:block">
-        {entry.xp.toLocaleString()}
-      </span>
-    </li>
+      <table aria-hidden="true" className="leaderboard-table-grid">
+        <thead>
+          <tr className="leaderboard-table-heading">
+            <th scope="col">Rank</th>
+            <th scope="col">Player</th>
+            <th scope="col">Level</th>
+            <th scope="col">Domain</th>
+            <th className="leaderboard-xp-heading" scope="col">
+              XP
+            </th>
+          </tr>
+        </thead>
+        <tbody className="leaderboard-rows">
+          {Array.from({ length: 8 }, (_, index) => (
+            <tr
+              className="leaderboard-row leaderboard-skeleton-row"
+              key={index}
+            >
+              <td className="leaderboard-rank">
+                <span className="leaderboard-skeleton leaderboard-skeleton-rank" />
+              </td>
+              <td className="leaderboard-player">
+                <span className="leaderboard-skeleton leaderboard-skeleton-avatar" />
+                <div className="leaderboard-player-details">
+                  <span className="leaderboard-skeleton leaderboard-skeleton-name" />
+                  <span className="leaderboard-skeleton leaderboard-skeleton-player-title" />
+                </div>
+              </td>
+              <td className="leaderboard-level">
+                <span className="leaderboard-skeleton leaderboard-skeleton-level" />
+              </td>
+              <td className="leaderboard-domain">
+                <span className="leaderboard-skeleton leaderboard-skeleton-domain" />
+              </td>
+              <td className="leaderboard-xp">
+                <span className="leaderboard-skeleton leaderboard-skeleton-xp" />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

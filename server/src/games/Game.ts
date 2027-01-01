@@ -1,5 +1,5 @@
 import type { GameMode, RoomPlayer, TimerOptions } from "@leap/shared";
-import type { MatchEndReason } from "@leap/shared";
+import type { GameEnd, MatchEndReason } from "@leap/shared";
 
 export type GamePlayer = Pick<
   RoomPlayer,
@@ -12,6 +12,7 @@ export interface GameResult {
   wpm: number | null;
   placement: number;
   forfeited: boolean;
+  mathStats?: GameEnd["results"][number]["mathStats"];
 }
 
 export interface GameEvents {
@@ -40,6 +41,7 @@ export interface Game {
     scores?: unknown;
     round?: unknown;
     answerResult?: unknown;
+    problem?: unknown;
   };
   isFinished(): boolean;
   getResults(): GameResult[];

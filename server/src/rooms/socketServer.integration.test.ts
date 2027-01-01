@@ -3,11 +3,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { io as createClient, type Socket } from "socket.io-client";
 import {
   SOCKET_EVENTS,
+  gameProblemSchema,
+  gameScoresSchema,
   type RoomActionAck,
   type RoomCreatePayload,
   type RoomState,
 } from "@leap/shared";
 import { TypeBattleGame } from "../games/typeBattle.js";
+import { MathDuelGame, generateProblem } from "../games/mathDuel.js";
 import { RoomManager, type RoomIdentity } from "./RoomManager.js";
 import {
   createSocketServer,
@@ -31,12 +34,13 @@ function waitForEvent(
   socket: Socket,
   eventName: string,
   predicate: (payload: unknown) => boolean = () => true,
+  timeoutMs = 2_000,
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       socket.off(eventName, onEvent);
       reject(new Error(`Timed out waiting for ${eventName}.`));
-    }, 2_000);
+    }, timeoutMs);
     const onEvent = (payload: unknown) => {
       if (!predicate(payload)) return;
       clearTimeout(timeout);
@@ -281,6 +285,118 @@ describe("Socket.IO room lifecycle integration", () => {
   const clients: Socket[] = [];
   let handle: SocketServerHandle | undefined;
   let httpServer: ReturnType<typeof createServer> | undefined;
+
+  it("plays Math Duel over authenticated sockets and restores a frozen opponent without countdown", async () => {
+    const users = [identity(601), identity(602)];
+    const manager = new RoomManager({
+      gameFactory: (_mode, events) => new MathDuelGame(events, 77),
+    });
+    const harness = await createSocketHarness(manager, users);
+    httpServer = harness.httpServer;
+    handle = harness.handle;
+    const hostSocket = await connectClient(harness.url, users[0]);
+    const guestSocket = await connectClient(harness.url, users[1]);
+    clients.push(hostSocket, guestSocket);
+    for (const size of [4, 6]) {
+      const invalid = await createRoomAcknowledgement(hostSocket, {
+        mode: "math-duel",
+        size,
+        timerSeconds: 30,
+      } as RoomCreatePayload);
+      expect(invalid).toMatchObject({ ok: false, code: "INVALID" });
+    }
+    const code = await createRoom(hostSocket, {
+      mode: "math-duel",
+      size: 2,
+      timerSeconds: 30,
+    });
+    await joinAcknowledgement(guestSocket, code);
+    const hostPrompt = waitForEvent(
+      hostSocket,
+      SOCKET_EVENTS.gameProblem,
+      () => true,
+      5000,
+    );
+    const guestPrompt = waitForEvent(
+      guestSocket,
+      SOCKET_EVENTS.gameProblem,
+      () => true,
+      5000,
+    );
+    await roomStateActionAcknowledgement(
+      hostSocket,
+      SOCKET_EVENTS.roomStart,
+      {},
+    );
+    const [first, other] = (await Promise.all([hostPrompt, guestPrompt])).map(
+      (p) => gameProblemSchema.parse(p),
+    );
+    expect(first.text).toBe(other.text);
+    const answer = {
+      matchId: first.matchId,
+      problemId: first.problemId,
+      attemptToken: first.attemptToken,
+      text: String(generateProblem(77, 0).answer),
+    };
+    const invalidAnswer = waitForEvent(hostSocket, SOCKET_EVENTS.error);
+    hostSocket.emit(SOCKET_EVENTS.gameAnswer, { ...answer, text: "1e2" });
+    expect(await invalidAnswer).toMatchObject({ code: "INVALID" });
+    await new Promise((resolve) => setTimeout(resolve, 270));
+    const nextProblem = waitForEvent(hostSocket, SOCKET_EVENTS.gameProblem);
+    const opponentScore = waitForEvent(guestSocket, SOCKET_EVENTS.gameScores);
+    hostSocket.emit(SOCKET_EVENTS.gameAnswer, answer);
+    expect(gameProblemSchema.parse(await nextProblem).problemNumber).toBe(2);
+    expect(
+      gameScoresSchema
+        .parse(await opponentScore)
+        .players.find((p) => p.userId === users[0].userId)?.points,
+    ).toBe(10);
+    hostSocket.emit(SOCKET_EVENTS.gameAnswer, answer);
+    const freeze = waitForEvent(guestSocket, SOCKET_EVENTS.gameProblem);
+    guestSocket.emit(SOCKET_EVENTS.gameAnswer, {
+      matchId: other.matchId,
+      problemId: other.problemId,
+      attemptToken: other.attemptToken,
+      text: "999999",
+    });
+    const frozen = gameProblemSchema.parse(await freeze);
+    expect(frozen.problemId).toBe(other.problemId);
+    expect(frozen.lockedUntil).toBeGreaterThan(Date.now());
+    guestSocket.disconnect();
+    const resumedSocket = createClient(harness.url, {
+      auth: { token: users[1].userId },
+      transports: ["websocket"],
+      reconnection: false,
+      autoConnect: false,
+    });
+    clients.push(resumedSocket);
+    const countdowns: unknown[] = [];
+    resumedSocket.on(SOCKET_EVENTS.gameCountdown, (value: unknown) =>
+      countdowns.push(value),
+    );
+    const restored = waitForEvent(resumedSocket, SOCKET_EVENTS.gameProblem);
+    const scores = waitForEvent(resumedSocket, SOCKET_EVENTS.gameScores);
+    resumedSocket.connect();
+    const resumed = gameProblemSchema.parse(await restored);
+    expect(resumed).toMatchObject({
+      problemId: frozen.problemId,
+      text: frozen.text,
+      attemptToken: frozen.attemptToken,
+      lockedUntil: frozen.lockedUntil,
+      endsAt: frozen.endsAt,
+    });
+    expect(gameScoresSchema.parse(await scores).players[0].points).toBe(10);
+    expect(countdowns).toEqual([]);
+    const ended = waitForEvent(hostSocket, SOCKET_EVENTS.gameEnd);
+    await leaveAcknowledgement(resumedSocket);
+    expect(await ended).toMatchObject({
+      results: [
+        { userId: users[0].userId, placement: 1, score: 10, wpm: null },
+        { userId: users[1].userId, forfeited: true },
+      ],
+    });
+    manager.leave(users[0].userId);
+  }, 10000);
 
   afterEach(async () => {
     clients.splice(0).forEach((socket) => socket.disconnect());

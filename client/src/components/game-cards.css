@@ -121,4 +121,14 @@
   .math-particle {
     transition: none;
   }
+
+  .math-particle--glow,
+  .group:hover .typing-ambient-grid {
+    animation: none;
+  }
+
+  .leap-wordmark,
+  .leap-wordmark * {
+    transition: none !important;
+  }
 }

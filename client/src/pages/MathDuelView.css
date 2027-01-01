@@ -1,0 +1,206 @@
+.math-duel-page {
+  min-height: 100vh;
+  background: #000;
+  color: #f4f4f5;
+  padding: 6rem 3rem 3rem;
+}
+.math-duel-arena {
+  max-width: 1060px;
+  margin: auto;
+  transition:
+    filter 280ms ease,
+    opacity 280ms ease;
+}
+.math-duel-arena.is-counting-down {
+  filter: blur(9px);
+  opacity: 0.45;
+  pointer-events: none;
+}
+.math-duel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2rem;
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+}
+.math-duel-header button {
+  color: #a1a1aa;
+  letter-spacing: normal;
+}
+.math-duel-header button:hover {
+  color: #fff;
+}
+.math-duel-brand {
+  font-weight: 800;
+  letter-spacing: -0.05em;
+  font-size: 1.2rem;
+}
+.math-duel-muted {
+  color: #71717a;
+}
+.math-duel-clock {
+  margin: 3rem auto 2rem;
+  text-align: center;
+}
+.math-duel-clock > span,
+.math-duel-eyebrow {
+  color: #71717a;
+  font-size: 0.65rem;
+  letter-spacing: 0.2em;
+}
+.math-duel-clock strong {
+  display: block;
+  margin-top: 0.35rem;
+  font: 500 2.25rem monospace;
+  font-variant-numeric: tabular-nums;
+}
+.math-duel-scores {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5rem;
+  border-block: 1px solid #202020;
+  padding: 1.4rem 0;
+}
+.math-duel-player {
+  text-align: left;
+}
+.math-duel-player:last-child {
+  text-align: right;
+}
+.math-duel-player p {
+  font-size: 0.9rem;
+  color: #a1a1aa;
+}
+.math-duel-player p span {
+  color: #bef264;
+  margin-left: 0.5rem;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+}
+.math-duel-player strong {
+  display: block;
+  margin-block: 0.3rem;
+  font: 500 3rem monospace;
+  font-variant-numeric: tabular-nums;
+}
+.math-duel-player.is-self strong {
+  color: #bef264;
+}
+.math-duel-player small {
+  color: #71717a;
+  font-size: 0.6rem;
+  letter-spacing: 0.15em;
+}
+.math-duel-problem {
+  padding: 3rem 0 1rem;
+  text-align: center;
+}
+.math-duel-problem h1 {
+  margin: 1rem 0 2rem;
+  font: 500 clamp(2.6rem, 5vw, 4.5rem) monospace;
+  letter-spacing: -0.04em;
+}
+.math-duel-problem form {
+  display: flex;
+  gap: 0.75rem;
+  max-width: 420px;
+  margin: auto;
+}
+.math-duel-problem input {
+  min-width: 0;
+  width: 100%;
+  background: #090909;
+  border: 1px solid #303030;
+  border-radius: 0.6rem;
+  padding: 0.8rem 1rem;
+  font: 1.3rem monospace;
+  outline: none;
+}
+.math-duel-problem input:focus {
+  border-color: #bef264;
+}
+.math-duel-problem input[readonly] {
+  border-color: #303030;
+  opacity: 0.6;
+}
+.math-duel-problem button {
+  background: #bef264;
+  color: #111;
+  border-radius: 0.6rem;
+  padding: 0.8rem 1.2rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.math-duel-page button {
+  transition: opacity 150ms ease;
+}
+.math-duel-page button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.math-duel-page button:focus-visible {
+  outline: 2px solid #bef264;
+  outline-offset: 4px;
+}
+.math-duel-feedback {
+  min-height: 1.5rem;
+  margin-top: 0.8rem;
+  color: #71717a;
+  font-size: 0.75rem;
+}
+.math-duel-feedback.is-frozen {
+  color: #fbbf24;
+}
+.math-duel-streak {
+  display: flex;
+  justify-content: center;
+  gap: 2.5rem;
+  margin-top: 1.7rem;
+  color: #71717a;
+  font-size: 0.65rem;
+  letter-spacing: 0.1em;
+}
+.math-duel-streak strong {
+  margin-left: 0.4rem;
+  color: #bef264;
+  font-size: 1rem;
+}
+.math-duel-error {
+  color: #fbbf24;
+  text-align: center;
+  margin: 1rem;
+}
+.math-duel-countdown {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 60;
+  pointer-events: none;
+}
+.math-duel-countdown span {
+  color: #bef264;
+  font: 600 8rem monospace;
+  animation: math-countdown-in 180ms ease-out;
+}
+@keyframes math-countdown-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .math-duel-arena,
+  .math-duel-page button {
+    transition: none;
+  }
+  .math-duel-countdown span {
+    animation: none;
+  }
+}

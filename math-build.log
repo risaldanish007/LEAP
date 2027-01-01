@@ -1,0 +1,65 @@
+
+> leap@0.1.0 build
+> npm run build --workspace @leap/shared && npm run build --workspace @leap/client && npm run build --workspace @leap/server
+
+
+> @leap/shared@0.1.0 build
+> tsc
+
+
+> @leap/client@0.1.0 build
+> tsc -b && vite build
+
+vite v6.4.6 building for production...
+transforming...
+../node_modules/react-router/dist/development/index.mjs (11:0): Module level directives cause errors when bundled, "use client" in "../node_modules/react-router/dist/development/index.mjs" was ignored.
+../node_modules/react-router/dist/development/dom-export.mjs (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/react-router/dist/development/dom-export.mjs" was ignored.
+../node_modules/lottie-react/build/animation/Lottie.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/animation/Lottie.js" was ignored.
+../node_modules/lottie-react/build/animation/LottieDisplay.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/animation/LottieDisplay.js" was ignored.
+../node_modules/lottie-react/build/animation/useLottie.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/animation/useLottie.js" was ignored.
+../node_modules/lottie-react/build/animation/LottieLight.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/animation/LottieLight.js" was ignored.
+../node_modules/lottie-react/build/animation/LottieSvg.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/animation/LottieSvg.js" was ignored.
+../node_modules/lottie-react/build/animation/useLottieLight.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/animation/useLottieLight.js" was ignored.
+../node_modules/lottie-react/build/animation/configureLottie.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/animation/configureLottie.js" was ignored.
+../node_modules/lottie-react/build/animation/useLottieInstance.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/animation/useLottieInstance.js" was ignored.
+../node_modules/lottie-react/build/animation/useLottieSvg.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/animation/useLottieSvg.js" was ignored.
+../node_modules/lottie-react/build/interactions/useLottieInteractions.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/interactions/useLottieInteractions.js" was ignored.
+../node_modules/lottie-react/build/controls/LottieControls.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/controls/LottieControls.js" was ignored.
+../node_modules/lottie-react/build/overlays/LottieError.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/overlays/LottieError.js" was ignored.
+../node_modules/lottie-react/build/overlays/LottieLoading.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/overlays/LottieLoading.js" was ignored.
+../node_modules/lottie-react/build/interactions/LottieInteractions.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/interactions/LottieInteractions.js" was ignored.
+../node_modules/lottie-react/build/interactions/lottieInView.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/interactions/lottieInView.js" was ignored.
+../node_modules/lottie-react/build/interactions/lottieScrollScrub.js (1:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lottie-react/build/interactions/lottieScrollScrub.js" was ignored.
+../node_modules/lucide-react/dist/esm/Icon.mjs (2:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lucide-react/dist/esm/Icon.mjs" was ignored.
+../node_modules/lucide-react/dist/esm/context.mjs (2:0): Module level directives cause errors when bundled, "use client" in "../node_modules/lucide-react/dist/esm/context.mjs" was ignored.
+../node_modules/zod/v4/core/regexes.js (74:0): A comment
+
+"/** Anchors a pattern source. The interpolation lives here rather than at the call site because
+ * esbuild will not drop a `@__PURE__` call whose own argument interpolates a variable, but it
+ * will drop `anchor(dateSource)`. Keeping it inline pinned `date` into every bundle. */"
+
+in "../node_modules/zod/v4/core/regexes.js" contains an annotation that Rollup cannot interpret due to the position of the comment. The comment will be removed to avoid issues.
+../node_modules/zod/v4/core/util.js (400:0): A comment
+
+"// Wrapped in a `@__PURE__` IIFE: esbuild never tree-shakes a top-level initializer that contains a member access on `Number`, so the bare object literal survived into every bundle."
+
+in "../node_modules/zod/v4/core/util.js" contains an annotation that Rollup cannot interpret due to the position of the comment. The comment will be removed to avoid issues.
+✓ 2536 modules transformed.
+../node_modules/lottie-web/build/player/lottie.js (14422:32): Use of eval in "../node_modules/lottie-web/build/player/lottie.js" is strongly discouraged as it poses security risks and may cause issues with minification.
+../node_modules/lottie-web/build/player/lottie_svg.js (11559:32): Use of eval in "../node_modules/lottie-web/build/player/lottie_svg.js" is strongly discouraged as it poses security risks and may cause issues with minification.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:   0.42 kB
+dist/assets/index-DPmLGDtl.css  131.59 kB │ gzip:  25.32 kB
+dist/assets/build-D6A-F0KI.js   761.90 kB │ gzip: 204.25 kB
+dist/assets/index-B9db07x0.js   779.07 kB │ gzip: 225.60 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 12.71s
+
+> @leap/server@0.1.0 build
+> tsc
+

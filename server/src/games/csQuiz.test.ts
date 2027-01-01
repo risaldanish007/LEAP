@@ -176,14 +176,29 @@ describe("CsQuizGame", () => {
     ).toBe(0);
   });
 
-  it("locks only the player who answered incorrectly for three seconds", () => {
+  it("locks only the player who answered incorrectly for two seconds", () => {
     vi.useFakeTimers();
     const { game, roomEvents, playerEvents } = createGame();
     game.onPlayerEvent(players[0].userId, { text: "wrong guess" });
-    expect(playerEvents.at(-1)?.payload.lockedUntil).toBe(Date.now() + 3000);
+    expect(playerEvents.at(-1)?.payload.lockedUntil).toBe(Date.now() + 2000);
     submitCorrect(game, roomEvents, players[0].userId);
     submitCorrect(game, roomEvents, players[1].userId);
     expect(game.getResults()[0].userId).toBe(players[1].userId);
+  });
+
+  it("broadcasts server-authoritative correct-answer counts", () => {
+    vi.useFakeTimers();
+    const { game, roomEvents } = createGame();
+    submitCorrect(game, roomEvents, players[0].userId);
+    const payload = roomEvents
+      .filter((event) => event.event === "game:scores")
+      .at(-1)?.payload;
+    expect(payload).toMatchObject({
+      players: [
+        { userId: players[0].userId, points: 1, correctAnswers: 1 },
+        { userId: players[1].userId, points: 0, correctAnswers: 0 },
+      ],
+    });
   });
 
   it("reveals the first alias after a timeout and awards no points", () => {

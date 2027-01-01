@@ -6,6 +6,7 @@ import {
   ROOM_SIZES,
   TIMER_OPTIONS,
   QUIZ_MAX_ANSWER_LENGTH,
+  MATH_MAX_ANSWER_LENGTH,
 } from "./constants.js";
 
 export const SOCKET_EVENTS = {
@@ -30,6 +31,8 @@ export const SOCKET_EVENTS = {
   gameAnswerResult: "game:answerResult",
   gameRound: "game:round",
   gameScores: "game:scores",
+  gameProblem: "game:problem",
+  gameMathResult: "game:mathResult",
 } as const;
 
 const roomSizeSchema = z.union([
@@ -45,6 +48,13 @@ const timerSchema = z.union([
 ]);
 
 export const roomCreateSchema = z.discriminatedUnion("mode", [
+  z
+    .object({
+      mode: z.literal("math-duel"),
+      size: z.literal(2),
+      timerSeconds: timerSchema,
+    })
+    .strict(),
   z
     .object({
       mode: z.literal("type-battle"),
@@ -115,6 +125,15 @@ const gameEndResultSchema = z
     wpm: z.number().min(0).nullable(),
     placement: z.number().int().min(1),
     forfeited: z.boolean(),
+    mathStats: z
+      .object({
+        problemsSolved: z.number().int().min(0),
+        incorrectAnswers: z.number().int().min(0),
+        accuracy: z.number().min(0).max(100),
+        bestStreak: z.number().int().min(0),
+      })
+      .strict()
+      .optional(),
     left: z.boolean().optional(),
   })
   .strict();
@@ -163,6 +182,48 @@ export const gameAnswerSchema = z
       .refine((text) => text.trim().length > 0, "Answer cannot be empty."),
   })
   .strict();
+
+export const mathAnswerSchema = z
+  .object({
+    matchId: z.string().uuid(),
+    problemId: z.string().uuid(),
+    attemptToken: z.string().uuid(),
+    text: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MATH_MAX_ANSWER_LENGTH)
+      .regex(/^[0-9]+$/, "Use digits only."),
+  })
+  .strict();
+
+export const gameProblemSchema = z
+  .object({
+    matchId: z.string().uuid(),
+    problemId: z.string().uuid(),
+    attemptToken: z.string().uuid(),
+    problemNumber: z.number().int().min(1),
+    text: z.string().min(1),
+    streak: z.number().int().min(0),
+    multiplier: z.union([z.literal(1), z.literal(1.5), z.literal(2)]),
+    lockedUntil: z.number().int(),
+    availableAt: z.number().int(),
+    endsAt: z.number().int(),
+    serverNow: z.number().int(),
+  })
+  .strict();
+
+export const gameMathResultSchema = z
+  .object({
+    matchId: z.string().uuid(),
+    problemId: z.string().uuid(),
+    correct: z.boolean(),
+    pointsAwarded: z.number().int().min(0),
+  })
+  .strict();
+export type MathAnswer = z.infer<typeof mathAnswerSchema>;
+export type GameProblem = z.infer<typeof gameProblemSchema>;
+export type GameMathResult = z.infer<typeof gameMathResultSchema>;
 export const gameAnswerResultSchema = z
   .object({
     correct: z.literal(false),
@@ -176,7 +237,11 @@ export const gameRoundSchema = z
     pointsAwarded: z.number().int().min(0),
     scores: z.array(
       z
-        .object({ userId: z.string().uuid(), points: z.number().int().min(0) })
+        .object({
+          userId: z.string().uuid(),
+          points: z.number().int().min(0),
+          correctAnswers: z.number().int().min(0),
+        })
         .strict(),
     ),
     nextAt: z.number().int(),
@@ -186,7 +251,11 @@ export const gameScoresSchema = z
   .object({
     players: z.array(
       z
-        .object({ userId: z.string().uuid(), points: z.number().int().min(0) })
+        .object({
+          userId: z.string().uuid(),
+          points: z.number().int().min(0),
+          correctAnswers: z.number().int().min(0),
+        })
         .strict(),
     ),
   })
@@ -212,7 +281,12 @@ export const roomStateSchema = z.object({
   version: z.number().int().min(1),
   code: z.string().regex(ROOM_CODE_PATTERN),
   hostId: z.string().uuid(),
-  mode: z.enum(GAME_MODES.map((mode) => mode.id) as ["type-battle", "cs-quiz"]),
+  mode: z.enum(
+    GAME_MODES.map((mode) => mode.id) as [
+      (typeof GAME_MODES)[number]["id"],
+      ...(typeof GAME_MODES)[number]["id"][],
+    ],
+  ),
   size: roomSizeSchema,
   timerSeconds: timerSchema.nullable(),
   status: z.enum(["lobby", "countdown", "playing", "results"]),
@@ -304,7 +378,7 @@ export interface ClientToServerEvents {
     ) => void,
   ) => void;
   "game:progress": (payload: GameProgressRequest) => void;
-  "game:answer": (payload: GameAnswer) => void;
+  "game:answer": (payload: GameAnswer | MathAnswer) => void;
 }
 
 export interface ServerToClientEvents {
@@ -325,4 +399,6 @@ export interface ServerToClientEvents {
   "game:answerResult": (payload: GameAnswerResult) => void;
   "game:round": (payload: GameRound) => void;
   "game:scores": (payload: GameScores) => void;
+  "game:problem": (payload: GameProblem) => void;
+  "game:mathResult": (payload: GameMathResult) => void;
 }

@@ -12,6 +12,7 @@ import {
   ROOM_CREATE_LIMIT,
   ROOM_JOIN_LIMIT,
   ROOM_SIZES,
+  roomCreateSchema,
   type DomainId,
   type GameEnd,
   type MatchEndReason,
@@ -1244,13 +1245,7 @@ export class RoomManager {
   }
 
   private assertValidCreateOptions(options: RoomCreatePayload): void {
-    const validSize = (ROOM_SIZES as readonly number[]).includes(options.size);
-    const validTypeTimer =
-      options.mode === "type-battle" &&
-      [30, 60, 120].includes(options.timerSeconds ?? 0);
-    const validQuizTimer =
-      options.mode === "cs-quiz" && options.timerSeconds === null;
-    if (!validSize || (!validTypeTimer && !validQuizTimer)) {
+    if (!roomCreateSchema.safeParse(options).success) {
       throw new RoomManagerError("INVALID", "Room settings are invalid.");
     }
   }

@@ -94,6 +94,69 @@ class FakeMatchDatabase implements MatchRpcClient {
 }
 
 describe("MatchSaveService", () => {
+  it.each([30, 60, 120] as const)(
+    "persists Math Duel points and null WPM with unchanged %is XP rules",
+    async (duration) => {
+      let captured: Record<string, unknown> = {};
+      const db = new FakeMatchDatabase();
+      const rpc: MatchRpcClient = {
+        rpc: (name, args) => {
+          captured = args.payload;
+          return db.rpc(name, args);
+        },
+      };
+      const service = new MatchSaveService(rpc, async (id) =>
+        id === firstUser ? ["badge_math_wins_01"] : [],
+      );
+      const result = await service.save({
+        ...input,
+        mode: "math-duel",
+        durationSeconds: duration,
+        players: participants.map((p) => ({ ...p, wpm: null })),
+      });
+      expect(captured).toMatchObject({
+        mode: "math-duel",
+        duration_seconds: duration,
+      });
+      expect(captured.players).toMatchObject([
+        { score: 90, wpm: null },
+        { score: 60, wpm: null },
+      ]);
+      expect(result.players[0].xpAwarded).toBe(
+        duration === 30 ? 60 : duration === 60 ? 72 : 90,
+      );
+      expect(result.players[1].xpAwarded).toBe(
+        duration === 30 ? 20 : duration === 60 ? 24 : 30,
+      );
+      expect(result.players[0].newBadges).toEqual(["badge_math_wins_01"]);
+    },
+  );
+
+  it("does not double-award Math Duel XP after a lost commit response", async () => {
+    const db = new FakeMatchDatabase({ loseFirstResponseAfterCommit: true });
+    const result = await new MatchSaveService(db).save({
+      ...input,
+      mode: "math-duel",
+      players: participants.map((p) => ({ ...p, wpm: null })),
+    });
+    expect(db.calls).toBe(2);
+    expect(result.players[0].totalXp).toBe(60);
+  });
+
+  it("keeps Math Duel forfeit and default-win XP flat", async () => {
+    const result = await new MatchSaveService(new FakeMatchDatabase()).save({
+      ...input,
+      mode: "math-duel",
+      durationSeconds: 120,
+      endReason: "default_win",
+      players: participants.map((p, i) => ({
+        ...p,
+        wpm: null,
+        forfeited: i === 1,
+      })),
+    });
+    expect(result.players.map((p) => p.xpAwarded)).toEqual([20, 20]);
+  });
   it("succeeds on the second attempt after an initial failure", async () => {
     const database = new FakeMatchDatabase({ failuresBeforeCommit: 1 });
     const result = await new MatchSaveService(database).save(input);

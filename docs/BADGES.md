@@ -83,7 +83,9 @@ Note: the Code Battle problem bank must include at least a few `hard` problems, 
 
 ## Phases
 
-- **Current slice:** award Type Battle and CS Quiz badges. Math Duel and Code Battle badges are listed but marked Coming soon until those modes are built.
+- **Current slice:** award Type Battle, CS Quiz and all six Math Duel win badges. Code Battle remains Coming soon.
+- Math Duel progress is the server-side exact count of saved, completed, non-forfeited first-place Math Duel rows. Default wins do not count. Existing match saving requires at least two real participants. The profile displays all six thresholds against this count; only earned badges can be featured.
+- No database migration is required: the server combines the existing typing/quiz stats RPC with a Math Duel query against existing match tables. Badge writes remain conflict-safe and occur only after a successful XP save.
 
 ## Open items (owner decision)
 

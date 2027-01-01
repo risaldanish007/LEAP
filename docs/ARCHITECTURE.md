@@ -83,12 +83,12 @@ Defined once in `shared/events.ts` with Zod schemas. Room actions use `{ ok: tru
 | `game:countdown`    | Server start time for the 3-2-1                                                   |
 | `game:text`         | Next chunk of the Type Battle word stream                                         |
 | `game:question`     | Current CS Quiz question, tier, points, and server-clock deadline (no answer)     |
-| `game:problem`      | Current Math Duel problem (no answer)                                             |
+| `game:problem`      | Private Math Duel current problem and streak/freeze/deadline state (no answer)                                             |
 | `game:progress`     | Everyone's progress and the current leader                                        |
 | `game:round`        | CS Quiz round result (who scored, answer reveal)                                  |
 | `game:answerResult` | Private wrong-answer lockout deadline                                             |
-| `game:scores`       | Current CS Quiz points for every player                                           |
-| `game:end`          | Final Type Battle ranking, XP saved status, awards, totals, and level changes     |
+| `game:scores`       | Current CS Quiz or Math Duel points for every player                                           |
+| `game:end`          | Final ranking, mode statistics, XP saved status, badges, totals, and level changes     |
 | `error`             | Clear message and error code                                                      |
 
 Rules for events:
@@ -200,8 +200,8 @@ After a match ends, the server calls the service-role-only `award_match_results(
 - Pages: Login, Domain onboarding, Home, Lobby, Game, Results, Leaderboard, Profile. The authenticated Leaderboard page shows the global top 50, highlights the current player, and pins their entry below the list when outside the top 50. Home shows the current player's rank using the same API.
 - One shared socket hook that connects after login and exposes the latest `room:state`.
 - A pure versioned RoomStore holds room state; one RoomGate derives navigation. Create and Join never restore a remembered room code.
-- The Game page renders a mode-specific component: `TypeBattleView`, `CsQuizView` (later `MathDuelView`, `CodeBattleView`).
-- A reusable `LeaderBar` component is shared by Type Battle and Math Duel.
+- The Game page renders a mode-specific component: `TypeBattleView`, `CsQuizView`, or `MathDuelView` (later `CodeBattleView`). All active modes reuse `Results.tsx`.
+- Math Duel uses two opposing score displays without progress bars. Its styles are isolated in `MathDuelView.css`.
 - Desktop-first layout.
 
 ## 10. Testing
@@ -211,3 +211,14 @@ After a match ends, the server calls the service-role-only `award_match_results(
 - `RoomManager.stress.test.ts` runs 300 seeded sequences of 200 room actions and checks room, player, socket, and host invariants after every action.
 - `socketServer.integration.test.ts` uses real Socket.IO clients against an ephemeral local server for capacities 2, 4, and 6, plus leave, reconnect expiry, and idle-close broadcasts.
 - Hand-test with three accounts: create a room as A, join as B and C, leave as A, verify B is host and A is absent, then have A create a different room and join the original room again.
+
+## 11. Math Duel integration
+
+- `MathDuelGame` implements the existing Game interface and is registered in `server/src/index.ts`. RoomManager has no Math Duel branch; room settings are validated with the shared `roomCreateSchema`.
+- `game:problem` is private to a player (all their authenticated tabs). It includes matchId, problemId, attemptToken, problemNumber, text, streak, multiplier, lockedUntil, availableAt, endsAt, and serverNow. The explicit serializer never includes internal answers or the seed. Initial problems are delivered only after the countdown.
+- `game:answer` uses the shared Math Duel Zod schema in Math rooms: matchId, problemId, attemptToken, text. CS Quiz retains its existing schema and mechanics. Existing per-socket limits still apply. Accepted attempts rotate the token, so duplicate wrong answers cannot restart freezes and old answers cannot affect a new problem.
+- `game:mathResult` privately reports matchId, problemId, correct and pointsAwarded, followed by the updated `game:problem`. `game:scores` broadcasts points and correctAnswers for both players. Neither event reveals an answer.
+- `getView` restores the private current problem/state plus scores. It returns countdown data only before gameplay. SocketProvider stores this alongside existing game state and clears it on lobby/leave/close. RoomGate remains the only navigation authority.
+- `game:end` optionally includes `mathStats` (problemsSolved, incorrectAnswers, accuracy, bestStreak). The existing room results retention handles refreshes and per-player rematches. MatchSaveService persists mode=math-duel, score=points, the selected duration and wpm=null using the existing idempotent RPC and unchanged XP formula. No schema change is needed; detailed math statistics live in room results only.
+- `loadBadgeStats` keeps the existing stats RPC for typing/quiz and adds an exact server-side count from saved Math Duel first-place, non-forfeited, completed match rows. The save service already requires two real participants. The same helper powers badge awards and profile progress; no new database counters or functions are introduced.
+- Tests cover 1,000 generated problems per band, independent sequence progression, exact division and precedence, scoring thresholds, freeze/replay/timing guards, ranking, persistence/XP, badge thresholds, private payloads, room lifecycle, real Socket.IO reconnection, and rendered input/countdown behavior.
