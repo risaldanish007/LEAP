@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMotionPreference } from "./MotionPreference.js";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 
 const MATH_ELEMENTS = [
@@ -100,13 +101,7 @@ export function MathDuelCard() {
   const targetRef = useRef({ nx: 0, ny: 0 });
   const currentRef = useRef({ nx: 0, ny: 0 });
   const rafRef = useRef<number | null>(null);
-  const reducedMotionRef = useRef(false);
-
-  useEffect(() => {
-    reducedMotionRef.current = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-  }, []);
+  const { reduced } = useMotionPreference();
 
   useEffect(() => {
     const el = cardRef.current;
@@ -163,11 +158,11 @@ export function MathDuelCard() {
   }, []);
 
   const startTiltLoop = useCallback(() => {
-    if (reducedMotionRef.current) return;
+    if (reduced) return;
     if (rafRef.current === null) {
       rafRef.current = requestAnimationFrame(tickTilt);
     }
-  }, [tickTilt]);
+  }, [tickTilt, reduced]);
 
   const updatePointer = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {

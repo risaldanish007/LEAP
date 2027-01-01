@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useMotionPreference } from "./MotionPreference.js";
 import type { PointerEvent as ReactPointerEvent } from "react";
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -38,6 +39,7 @@ function createInitialChars(): CharNode[] {
 }
 
 export function TypingArenaCard() {
+  const { reduced } = useMotionPreference();
   const [isHovered, setIsHovered] = useState(false);
   const [chars, setChars] = useState<CharNode[]>(createInitialChars);
 
@@ -49,36 +51,39 @@ export function TypingArenaCard() {
     time: 0,
   });
 
-  const triggerRipple = useCallback((clientX: number, clientY: number) => {
-    const card = cardRef.current;
-    const ripple = rippleRef.current;
-    if (!card || !ripple) return;
+  const triggerRipple = useCallback(
+    (clientX: number, clientY: number) => {
+      const card = cardRef.current;
+      const ripple = rippleRef.current;
+      if (!card || !ripple) return;
 
-    const rect = card.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
+      const rect = card.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
 
-    ripple.style.setProperty("--ripple-x", `${x.toFixed(1)}px`);
-    ripple.style.setProperty("--ripple-y", `${y.toFixed(1)}px`);
+      ripple.style.setProperty("--ripple-x", `${x.toFixed(1)}px`);
+      ripple.style.setProperty("--ripple-y", `${y.toFixed(1)}px`);
 
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (reduced) return;
 
-    ripple.animate(
-      [
-        { "--ripple-r": "0px", opacity: 1 },
-        { "--ripple-r": "230px", opacity: 0.95, offset: 0.5 },
-        { "--ripple-r": "380px", opacity: 0.5, offset: 0.8 },
-        { "--ripple-r": "480px", opacity: 0 },
-      ] as Keyframe[],
-      {
-        duration: 3000,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        fill: "forwards",
-      },
-    );
+      ripple.animate(
+        [
+          { "--ripple-r": "0px", opacity: 1 },
+          { "--ripple-r": "230px", opacity: 0.95, offset: 0.5 },
+          { "--ripple-r": "380px", opacity: 0.5, offset: 0.8 },
+          { "--ripple-r": "480px", opacity: 0 },
+        ] as Keyframe[],
+        {
+          duration: 3000,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "forwards",
+        },
+      );
 
-    lastRippleRef.current = { x, y, time: performance.now() };
-  }, []);
+      lastRippleRef.current = { x, y, time: performance.now() };
+    },
+    [reduced],
+  );
 
   const handlePointerEnter = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -109,7 +114,7 @@ export function TypingArenaCard() {
 
   useEffect(() => {
     if (!isHovered) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (reduced) return;
 
     const interval = window.setInterval(() => {
       setChars((prev) =>
@@ -126,7 +131,7 @@ export function TypingArenaCard() {
     }, 90);
 
     return () => window.clearInterval(interval);
-  }, [isHovered]);
+  }, [isHovered, reduced]);
 
   return (
     <div

@@ -151,10 +151,6 @@ export function RegisterPage() {
             </button>
           </span>
         </label>
-        <p className="auth-help">
-          Use 8–72 characters, a letter and a number. Avoid common passwords or
-          your email name. Leading or trailing spaces are kept.
-        </p>
         {password !== password.trim() && (
           <p className="auth-inline-note">
             Your password starts or ends with a space; that space will be kept.

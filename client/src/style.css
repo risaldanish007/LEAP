@@ -157,55 +157,84 @@
 
 .auth-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
   min-height: 100svh;
   place-items: center;
   overflow-x: hidden;
-  padding: max(2rem, env(safe-area-inset-top)) 1.25rem
-    max(2rem, env(safe-area-inset-bottom));
-  background: #000;
-  color: #fff;
+  padding: max(1.25rem, env(safe-area-inset-top)) 1rem
+    max(1.25rem, env(safe-area-inset-bottom));
+  background:
+    radial-gradient(
+      ellipse 60% 50% at 50% 0%,
+      rgb(190 242 100 / 0.075),
+      transparent
+    ),
+    linear-gradient(to right, #ffffff05 1px, transparent 1px) center / 96px 96px,
+    linear-gradient(to bottom, #ffffff05 1px, transparent 1px) center / 96px
+      96px,
+    #08080a;
+  color: #f4f4f5;
+}
+
+.auth-panel,
+.arena-guide {
+  border: 1px solid #ffffff16;
+  border-radius: 1.25rem;
+  background: linear-gradient(150deg, #141516, #0d0d10 55%);
+  color: #f4f4f5;
+  box-shadow:
+    0 24px 90px #0008,
+    inset 0 1px #ffffff05;
+  overflow-wrap: anywhere;
+}
+
+.arena-guide::backdrop {
+  background: #050507cf;
+  backdrop-filter: blur(9px);
 }
 
 .auth-panel {
-  width: min(100%, 26rem);
-  padding: 1.25rem 0;
+  width: min(100%, 30rem);
+  padding: clamp(1.25rem, 4vw, 2.5rem);
 }
 
 .auth-wordmark {
   display: inline-block;
-  color: #fff;
-  font-family: "Sora", sans-serif;
-  font-size: 1.05rem;
-  font-weight: 800;
-  letter-spacing: 0.015em;
+  color: #bef264;
+  font-family: "Planet Kosmos", sans-serif;
+  font-size: 1.75rem;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 26px #bef26420;
   text-decoration: none;
 }
 
 .auth-heading-group {
   display: grid;
   gap: 0.55rem;
-  margin-top: 2.6rem;
+  margin-top: clamp(1.5rem, 4vh, 2.5rem);
 }
 
 .auth-heading {
   margin: 0;
   color: #fff;
-  font-size: clamp(1.55rem, 5vw, 1.9rem);
-  font-weight: 700;
-  letter-spacing: 0.035em;
+  font-size: clamp(1.45rem, 5vw, 1.85rem);
+  font-weight: 600;
+  letter-spacing: -0.035em;
   line-height: 1.15;
 }
 
 .auth-description {
   margin: 0;
-  color: #929292;
+  color: #a1a1aa;
   font-size: 0.9rem;
   line-height: 1.55;
 }
 
 .auth-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.15rem;
   margin-top: 2rem;
 }
@@ -220,25 +249,27 @@
 
 .auth-input {
   width: 100%;
+  min-width: 0;
   min-height: 3rem;
-  border: 1px solid #292929;
-  border-radius: 0.45rem;
+  border: 1px solid #303035;
+  border-radius: 0.65rem;
   padding: 0.7rem 0.85rem;
-  background: #070707;
+  background: #08080a;
   color: #fff;
   font: inherit;
-  font-size: 0.94rem;
+  font-size: 1rem;
   transition:
     border-color 160ms ease,
     background-color 160ms ease;
 }
 
 .auth-input::placeholder {
-  color: #555;
+  color: #777780;
 }
 
 .auth-input:focus {
-  border-color: #858585;
+  border-color: #bef264;
+  box-shadow: 0 0 0 3px #bef26410;
   outline: none;
   background: #090909;
 }
@@ -275,10 +306,11 @@
 }
 
 .auth-password-toggle:focus-visible,
+.auth-wordmark:focus-visible,
 .auth-link:focus-visible,
 .auth-submit:focus-visible,
 .auth-secondary-button:focus-visible {
-  outline: 1px solid #aaa;
+  outline: 2px solid #bef264;
   outline-offset: 3px;
 }
 
@@ -295,7 +327,7 @@
   align-items: center;
   justify-content: center;
   border: 1px solid #eee;
-  border-radius: 0.45rem;
+  border-radius: 0.65rem;
   padding: 0.75rem 1rem;
   font-size: 0.76rem;
   font-weight: 700;
@@ -309,13 +341,14 @@
 
 .auth-submit {
   margin-top: 0.25rem;
-  background: #f1f1f1;
+  border-color: #bef264;
+  background: #bef264;
   color: #080808;
 }
 
 .auth-submit:hover:not(:disabled) {
-  border-color: #fff;
-  background: #fff;
+  border-color: #d9f99d;
+  background: #d9f99d;
 }
 
 .auth-submit:disabled,
@@ -327,8 +360,9 @@
 .auth-message,
 .auth-inline-note {
   margin: 0;
-  border: 1px solid #303030;
-  border-radius: 0.4rem;
+  border: 1px solid #ffffff14;
+  border-left: 2px solid #bef264;
+  border-radius: 0.55rem;
   padding: 0.7rem 0.8rem;
   background: #080808;
   color: #d0d0d0;
@@ -346,7 +380,7 @@
 .auth-help,
 .auth-verify-note {
   margin: -0.45rem 0 0;
-  color: #858585;
+  color: #a1a1aa;
   font-size: 0.76rem;
   line-height: 1.55;
 }
@@ -362,10 +396,10 @@
   border: 0;
   padding: 0;
   background: transparent;
-  color: #eee;
+  color: #bef264;
   font: inherit;
   text-decoration: underline;
-  text-decoration-color: #555;
+  text-decoration-color: #bef26450;
   text-underline-offset: 0.22em;
   cursor: pointer;
   transition: color 150ms ease;
@@ -378,6 +412,8 @@
 
 .auth-code-input {
   text-align: center;
+  font-family: "JetBrains Mono", monospace;
+  color: #d9f99d;
   font-size: 1.45rem;
   letter-spacing: 0.36em;
 }
@@ -413,6 +449,7 @@
 
 .auth-verify-links {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 1rem;
   margin-top: 1.5rem;
@@ -431,6 +468,20 @@
   .auth-secondary-button,
   .auth-link {
     transition: none;
+  }
+}
+
+@media (max-height: 800px) {
+  .auth-panel {
+    padding-block: 1.5rem;
+  }
+  .auth-heading-group,
+  .auth-form,
+  .auth-switch {
+    margin-top: 1.25rem;
+  }
+  .auth-form {
+    gap: 0.95rem;
   }
 }
 
@@ -1985,6 +2036,43 @@
   position: relative;
   font-family: "Planet Kosmos", sans-serif;
   text-shadow: 0 12px 40px rgb(0 0 0 / 0.85);
+}
+
+/* Only decorative motion. Game timers, feedback and loading indicators stay active. */
+html[data-reduce-motion]
+  :is(
+    .home-wordmark-letter,
+    .home-grid-wave,
+    .home-primary-action span,
+    .typing-ambient-grid,
+    .math-particle--glow,
+    .create-background-grid,
+    .create-submit-button > span:first-child,
+    .room-join-wave,
+    .room-join-blaze,
+    .lobby-background-grid,
+    .lobby-status-dot,
+    .lobby-empty-dots i,
+    .lobby-player-card,
+    .leaderboard-background-grid
+  ),
+html[data-reduce-motion] .profile-page::before,
+html[data-reduce-motion] :is(.leaderboard-skeleton, .profile-skeleton)::after {
+  animation: none !important;
+}
+
+html[data-reduce-motion]
+  :is(
+    .home-arena-section,
+    .hero-actions,
+    .leaderboard-page,
+    .profile-page,
+    .create-page,
+    .room-join-reference,
+    .lobby-page
+  )
+  * {
+  transition-duration: 0s !important;
 }
 
 /* Symmetric offsets keep the wordmark and its frame centered at their final size. */

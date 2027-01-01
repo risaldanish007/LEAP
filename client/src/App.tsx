@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { ArenaGuide } from "./components/ArenaGuide.js";
 import {
   BrowserRouter,
   Navigate,
@@ -9,11 +11,13 @@ import {
 import { AuthProvider, useAuth } from "./auth/AuthContext.js";
 import { AppLayout } from "./components/AppLayout.js";
 import { RoomGate } from "./components/RoomGate.js";
+import { MotionPreference } from "./components/MotionPreference.js";
 import { HomePage } from "./pages/HomePage.js";
 import { CreateRoomPage } from "./pages/CreateRoomPage.js";
 import { JoinRoomPage } from "./pages/JoinRoomPage.js";
 import { LeaderboardPage } from "./pages/LeaderboardPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
+import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.js";
 import { OnboardingPage } from "./pages/OnboardingPage.js";
 import { RegisterPage } from "./pages/RegisterPage.js";
 import { VerifyPage } from "./pages/VerifyPage.js";
@@ -70,7 +74,11 @@ function RequireProfile() {
   return <Outlet />;
 }
 
-function RequireOnboarding() {
+function RequireOnboarding({
+  onCreated,
+}: {
+  onCreated: (userId: string) => void;
+}) {
   const { session, profile, loading, error, emailVerified } = useAuth();
   if (loading) return <LoadingScreen />;
   const destination = getAuthDestination(
@@ -87,10 +95,10 @@ function RequireOnboarding() {
       </main>
     );
   if (profile) return <Navigate replace to="/" />;
-  return <OnboardingPage />;
+  return <OnboardingPage onCreated={onCreated} />;
 }
 
-function GuestOnly() {
+function GuestOnly({ recovery = false }: { recovery?: boolean }) {
   const { session, profile, loading, emailVerified } = useAuth();
   if (loading) return <LoadingScreen />;
   if (session)
@@ -100,7 +108,7 @@ function GuestOnly() {
         to={getAuthDestination(true, emailVerified, Boolean(profile))}
       />
     );
-  return <LoginPage />;
+  return recovery ? <ForgotPasswordPage /> : <LoginPage />;
 }
 
 function GuestRegisterOnly() {
@@ -128,6 +136,15 @@ function VerifyGuard() {
 
 export function App() {
   return (
+    <MotionPreference>
+      <Application />
+    </MotionPreference>
+  );
+}
+
+function Application() {
+  const [welcomeId, setWelcomeId] = useState<string | null>(null);
+  return (
     <AuthProvider>
       <GlobalLoadingProvider>
         <SocketProvider>
@@ -135,13 +152,25 @@ export function App() {
             <ScrollToTopOnRouteChange />
             <Routes>
               <Route path="/login" element={<GuestOnly />} />
+              <Route path="/forgot-password" element={<GuestOnly recovery />} />
               <Route path="/register" element={<GuestRegisterOnly />} />
               <Route path="/verify" element={<VerifyGuard />} />
-              <Route path="/onboarding" element={<RequireOnboarding />} />
+              <Route
+                path="/onboarding"
+                element={<RequireOnboarding onCreated={setWelcomeId} />}
+              />
               <Route element={<RequireProfile />}>
                 <Route element={<RoomGate />}>
                   <Route element={<AppLayout />}>
-                    <Route index element={<HomePage />} />
+                    <Route
+                      index
+                      element={
+                        <HomeEntry
+                          welcomeId={welcomeId}
+                          consume={setWelcomeId}
+                        />
+                      }
+                    />
                     <Route path="profile" element={<ProfilePage />} />
                     <Route path="profile/:username" element={<ProfilePage />} />
                     <Route path="leaderboard" element={<LeaderboardPage />} />
@@ -160,5 +189,27 @@ export function App() {
         </SocketProvider>
       </GlobalLoadingProvider>
     </AuthProvider>
+  );
+}
+
+function HomeEntry({
+  welcomeId,
+  consume,
+}: {
+  welcomeId: string | null;
+  consume: (id: null) => void;
+}) {
+  const { session } = useAuth();
+  const [welcome, setWelcome] = useState(welcomeId);
+  useEffect(() => {
+    if (welcomeId) consume(null);
+  }, [welcomeId, consume]);
+  return (
+    <>
+      <HomePage />
+      {welcome && welcome === session?.user.id && (
+        <ArenaGuide welcome onDismiss={() => setWelcome(null)} />
+      )}
+    </>
   );
 }

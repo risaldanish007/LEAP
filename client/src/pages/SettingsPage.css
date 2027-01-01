@@ -1,0 +1,87 @@
+.settings-page {
+  background:
+    radial-gradient(
+      ellipse 58% 40% at 50% 0%,
+      rgb(190 242 100 / 0.065),
+      transparent 72%
+    ),
+    linear-gradient(to right, #ffffff04 1px, transparent 1px) 0 0 / 96px 96px,
+    linear-gradient(to bottom, #ffffff04 1px, transparent 1px) 0 0 / 96px 96px,
+    #08080a;
+}
+.settings-page h2 {
+  margin: clamp(2rem, 5vh, 4rem) 0 0.5rem;
+  color: #bef264;
+  font:
+    0.75rem ui-monospace,
+    monospace;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 1rem;
+  min-height: 4.5rem;
+  padding: 1.25rem 0;
+  text-align: left;
+  font-size: 0.95rem;
+}
+.settings-row + .settings-row {
+  border-top: 1px solid #ffffff14;
+}
+.settings-row svg {
+  flex: none;
+  width: 1.15rem;
+  color: #a1a1aa;
+}
+.settings-email {
+  margin-left: auto;
+  overflow-wrap: anywhere;
+  color: #b4b4ba;
+  font-size: 0.875rem;
+}
+.settings-page button:enabled {
+  cursor: pointer;
+}
+.settings-page button.settings-row:enabled:hover svg {
+  color: #bef264;
+}
+.settings-page :focus-visible {
+  outline: 2px solid #bef264;
+  outline-offset: 4px;
+}
+.settings-switch {
+  flex: none;
+  margin-left: auto;
+  padding: 3px;
+  width: 46px;
+  border-radius: 999px;
+  background: #52525b;
+}
+.settings-switch::before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  background: white;
+  border-radius: 50%;
+}
+[aria-checked="true"] .settings-switch {
+  background: #bef264;
+}
+[aria-checked="true"] .settings-switch::before {
+  margin-left: auto;
+  background: #08080a;
+}
+@media (max-width: 36rem) {
+  .settings-row:has(.settings-email) {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+  }
+  .settings-email {
+    width: 100%;
+    margin-left: 2.15rem;
+  }
+}

@@ -8,9 +8,13 @@ import {
 } from "@leap/shared";
 import { DomainPicker } from "../components/DomainPicker.js";
 import { useAuth } from "../auth/AuthContext.js";
-import { apiRequest } from "../lib/api.js";
+import { apiRequestWithStatus } from "../lib/api.js";
 
-export function OnboardingPage() {
+export function OnboardingPage({
+  onCreated,
+}: {
+  onCreated: (userId: string) => void;
+}) {
   const { session, setProfile } = useAuth();
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
@@ -32,13 +36,16 @@ export function OnboardingPage() {
     setBusy(true);
     setMessage("");
     try {
-      const profile = await apiRequest<Profile>(
+      const { data: profile, status } = await apiRequestWithStatus<Profile>(
         "/profile",
         session.access_token,
         { method: "POST", body: JSON.stringify(parsed.data) },
       );
       if (!profile) throw new Error("Could not create your profile.");
       setProfile(profile);
+      // The same endpoint returns 200 when another tab already set up the profile.
+      if (status === 201 && profile.id === session.user.id)
+        onCreated(profile.id);
       navigate("/", { replace: true });
     } catch (cause) {
       setMessage(

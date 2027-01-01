@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { DigitalEnvironment } from "./DigitalEnvironment.js";
 import { LeapWordmark } from "./LeapWordmark.js";
+import { useMotionPreference } from "./MotionPreference.js";
 
 export function Hero({
   onScrolledPastHero,
@@ -8,6 +9,7 @@ export function Hero({
   onScrolledPastHero: (scrolled: boolean) => void;
 }) {
   const heroRef = useRef<HTMLElement>(null);
+  const { reduced } = useMotionPreference();
   const environmentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -15,7 +17,6 @@ export function Hero({
     const environment = environmentRef.current;
     if (!hero || !environment) return;
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
     let wasPastHero = false;
     const syncScrollState = () => {
@@ -28,7 +29,7 @@ export function Hero({
     const updatePortal = () => {
       frame = 0;
       syncScrollState();
-      if (reducedMotion.matches) return;
+      if (reduced) return;
       const progress = Math.min(
         Math.max(window.scrollY / Math.max(hero.offsetHeight, 1), 0),
         1,
@@ -47,7 +48,7 @@ export function Hero({
     };
     const onMotionChange = () => {
       syncScrollState();
-      if (reducedMotion.matches) {
+      if (reduced) {
         environment.style.setProperty("--portal-scroll-scale", "1");
         environment.style.setProperty("--portal-scroll-opacity", "1");
       } else {
@@ -58,14 +59,12 @@ export function Hero({
     onMotionChange();
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll, { passive: true });
-    reducedMotion.addEventListener("change", onMotionChange);
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
-      reducedMotion.removeEventListener("change", onMotionChange);
     };
-  }, [onScrolledPastHero]);
+  }, [onScrolledPastHero, reduced]);
 
   return (
     <section

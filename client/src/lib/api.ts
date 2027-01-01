@@ -7,6 +7,14 @@ export async function apiRequest<T>(
   token: string,
   options: RequestInit = {},
 ): Promise<T> {
+  return (await apiRequestWithStatus<T>(path, token, options)).data;
+}
+
+export async function apiRequestWithStatus<T>(
+  path: string,
+  token: string,
+  options: RequestInit = {},
+): Promise<{ data: T; status: number }> {
   let response: Response;
   try {
     response = await fetch(`${apiUrl}/api${path}`, {
@@ -42,7 +50,7 @@ export async function apiRequest<T>(
     throw new Error(message);
   }
 
-  return payload as T;
+  return { data: payload as T, status: response.status };
 }
 
 export async function getMyProfile(token: string): Promise<Profile | null> {

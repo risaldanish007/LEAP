@@ -28,13 +28,17 @@ Nothing is saved to LEAP's own tables until step 3. The auth account itself exis
 | Pending state    | Only the email may be kept in `sessionStorage` so a refresh keeps the user on the code screen. Never the password                                                                               |
 | Username         | Existing rules, plus case-insensitive uniqueness and a reserved-name list                                                                                                                       |
 | Unverified login | Logging in with the right password but an unverified email sends a new code and moves to the code screen                                                                                        |
-| Forgot password  | Out of scope here. Build it as the next slice                                                                                                                                                   |
+| Forgot password  | Guests use `/forgot-password`. Only a successful recovery OTP opens the password form. Refreshing starts over. |
 
 ## 3. Setup done by the owner in the Supabase dashboard (not code)
 
 1. Custom SMTP: Authentication, Emails, SMTP Settings (Brevo or Gmail SMTP with an app password).
 2. Authentication, Sign In / Providers, Email: Confirm email ON, minimum password length 8, Email OTP expiration 600 seconds, Email OTP length matching `OTP_LENGTH`.
 3. Email template "Confirm sign up": code only, using `{{ .Token }}`.
+4. In Authentication → Emails → Reset password, set the subject to **Your LEAP password reset code** and paste [reset-password.html](../supabase/templates/reset-password.html) as the body. Keep the signup template separate. Use the existing Brevo SMTP sender. The template assumes six digits and 600 seconds as configured above.
+5. Supabase enforces expiry and the resend interval. Both send and resend use `resetPasswordForEmail`. The app shows the same response for unknown accounts and throttled addresses. The recovery session lives in memory only and uses local sign-out after the update or on page navigation.
+
+Test with a confirmed test account. Open Login → Forgot password, request a code, and verify that an incorrect code fails. Request another after the configured interval, enter it, and update the password. Confirm that Login rejects the previous password and accepts the replacement. Check a separate signup still receives the signup template.
 
 ## 4. Email edge cases
 

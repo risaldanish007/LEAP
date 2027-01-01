@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useMotionPreference } from "./MotionPreference.js";
 
 interface GraphNode {
   orbitRadiusX: number;
@@ -27,6 +28,7 @@ const FORMULAS: FormulaMarker[] = [
 ];
 
 export function DigitalEnvironment() {
+  const { reduced: reducedMotion } = useMotionPreference();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -34,10 +36,6 @@ export function DigitalEnvironment() {
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-
-    const reducedMotion = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
 
     let width = 0;
     let height = 0;
@@ -343,7 +341,7 @@ export function DigitalEnvironment() {
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, []);
+  }, [reducedMotion]);
 
   return (
     <canvas

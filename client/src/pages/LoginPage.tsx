@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
 import { normalizeEmail } from "@leap/shared";
 import {
@@ -17,7 +17,14 @@ export function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [message, setMessage] = useState("");
+  const location = useLocation();
+  const [message, setMessage] = useState(
+    location.state?.passwordReset === "signout-unconfirmed"
+      ? "Password updated. This browser cleared recovery, but could not confirm server sign-out."
+      : location.state?.passwordReset === true
+        ? "Password updated. Sign in with your new password."
+        : "",
+  );
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
@@ -111,6 +118,9 @@ export function LoginPage() {
             </button>
           </span>
         </label>
+        <Link className="auth-link self-end" to="/forgot-password">
+          Forgot password?
+        </Link>
         {message && (
           <p aria-live="polite" className="auth-message">
             {message}

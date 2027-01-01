@@ -10,3 +10,15 @@ if (!supabaseUrl || !supabaseAnonKey) {
 }
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+// verifyOtp creates a session. Keep it out of the app's storage and auth listeners.
+export function createRecoveryAuth() {
+  return createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      storageKey: "leap-recovery",
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  }).auth;
+}
