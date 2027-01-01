@@ -63,11 +63,16 @@ export function useGlobalLoading() {
   return beginGlobalLoading ?? noopBeginGlobalLoading;
 }
 
-export function GlobalLoader({ label = "Loading LEAP" }: { label?: string }) {
+export function GlobalLoader({ label = "Loading" }: { label?: string }) {
   const [animationFailed, setAnimationFailed] = useState(false);
 
   return (
-    <main aria-busy="true" className="global-loader" role="status">
+    <main
+      aria-busy="true"
+      aria-label={label}
+      className="global-loader"
+      role="status"
+    >
       {!animationFailed ? (
         <Suspense
           fallback={
@@ -87,7 +92,6 @@ export function GlobalLoader({ label = "Loading LEAP" }: { label?: string }) {
       ) : (
         <div aria-hidden="true" className="global-loader-animation" />
       )}
-      <span className="global-loader-label">{label}</span>
     </main>
   );
 }

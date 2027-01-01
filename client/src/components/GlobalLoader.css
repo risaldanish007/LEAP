@@ -30,12 +30,16 @@
   height: 100%;
 }
 
-.global-loader-label {
-  color: #85858f;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+/* Keep the animation at its original height above the former caption row. */
+.global-loader::after {
+  content: "";
   font-size: 0.65rem;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
+  height: 1lh;
+}
+
+#root:has(.global-loader) .home-wordmark-letter {
+  visibility: hidden;
+  animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {

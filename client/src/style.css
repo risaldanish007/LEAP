@@ -1987,18 +1987,33 @@
   text-shadow: 0 12px 40px rgb(0 0 0 / 0.85);
 }
 
-@keyframes leap-editorial-reveal {
-  to {
-    transform: translateY(0);
-    opacity: 1;
+/* Symmetric offsets keep the wordmark and its frame centered at their final size. */
+@media (prefers-reduced-motion: no-preference) {
+  .home-wordmark-letter {
+    animation: home-wordmark-settle 800ms ease-out;
+  }
+
+  .home-wordmark-letter:nth-child(1) {
+    --letter-offset: 0.09em;
+  }
+  .home-wordmark-letter:nth-child(2) {
+    --letter-offset: 0.03em;
+  }
+  .home-wordmark-letter:nth-child(3) {
+    --letter-offset: -0.03em;
+  }
+  .home-wordmark-letter:nth-child(4) {
+    --letter-offset: -0.09em;
   }
 }
 
-.leap-editorial-letter {
-  display: inline-block;
-  transform: translateY(105%);
-  opacity: 0;
-  animation: leap-editorial-reveal 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+@keyframes home-wordmark-settle {
+  from {
+    transform: translateX(var(--letter-offset));
+  }
+  to {
+    transform: translateX(0);
+  }
 }
 
 .home-grid-base,
@@ -2174,12 +2189,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .leap-editorial-letter {
-    transform: translateY(0);
-    opacity: 1;
-    animation: none;
-  }
-
   .home-grid-wave {
     animation: none;
     opacity: 0;
