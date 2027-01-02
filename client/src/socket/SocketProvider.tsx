@@ -82,7 +82,6 @@ interface SocketContextValue {
 }
 
 const SocketContext = createContext<SocketContextValue | null>(null);
-const serverUrl = import.meta.env.VITE_SERVER_URL ?? "http://localhost:3000";
 
 export function SocketProvider({ children }: { children: ReactNode }) {
   const { session, profile, refreshProfile } = useAuth();
@@ -181,6 +180,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    const serverUrl =
+      import.meta.env.VITE_SERVER_URL ?? "http://localhost:3000";
     const nextSocket = io(serverUrl, {
       autoConnect: false,
       auth: { token: accessTokenRef.current ?? "" },
@@ -288,10 +289,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     });
     function currentMatch(matchId?: string) {
       const state = roomStoreRef.current;
-      if (socketRef.current !== nextSocket) return false;
-      // Legacy streams can arrive before the initial room:sync acknowledgement.
-      if (state.kind === "none") return matchId === undefined;
-      return state.kind === "inRoom" && state.snapshot.matchId === matchId;
+      // The server sends room:state before both new and restored game views.
+      return (
+        socketRef.current === nextSocket &&
+        state.kind === "inRoom" &&
+        matchId !== undefined &&
+        state.snapshot.matchId === matchId
+      );
     }
     nextSocket.on(SOCKET_EVENTS.gameCountdown, (value, id) => {
       if (currentMatch(id)) setCountdown(value);

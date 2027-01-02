@@ -549,6 +549,43 @@
   opacity: 0.5;
 }
 
+.lobby-remove-dialog::backdrop {
+  background: rgb(0 0 0 / 0.62);
+  backdrop-filter: blur(4px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .lobby-remove-dialog,
+  html:not([data-reduce-motion]) .lobby-remove-dialog::backdrop {
+    transition:
+      opacity 150ms ease,
+      transform 150ms ease,
+      display 150ms allow-discrete,
+      overlay 150ms allow-discrete;
+  }
+
+  .lobby-remove-dialog:not([open]),
+  .lobby-remove-dialog:not([open])::backdrop {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .lobby-remove-dialog:not([open]) {
+    transform: translateY(4px) scale(0.98);
+  }
+
+  @starting-style {
+    .lobby-remove-dialog[open],
+    .lobby-remove-dialog[open]::backdrop {
+      opacity: 0;
+    }
+
+    .lobby-remove-dialog[open] {
+      transform: translateY(4px) scale(0.98);
+    }
+  }
+}
+
 .lobby-player-card--empty {
   flex-direction: column;
   justify-content: center;

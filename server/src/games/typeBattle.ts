@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import {
   GAME_COUNTDOWN_SECONDS,
   GAME_PROGRESS_THROTTLE_MS,
+  gameProgressRequestSchema,
   TYPE_BATTLE_MAX_CHARS_PER_SECOND,
   TYPE_BATTLE_TEXT_CHUNK_WORDS,
   type GameProgress,
@@ -73,7 +74,10 @@ export class TypeBattleGame implements Game {
 
   onPlayerEvent(playerId: string, event: unknown): void {
     if (!this.started || this.finished || !this.players.has(playerId)) return;
-    const payload = event as { correctChars: number };
+    // The shared game interface can also receive answers from other modes.
+    const parsed = gameProgressRequestSchema.safeParse(event);
+    if (!parsed.success || parsed.data.matchId !== this.matchId) return;
+    const payload = parsed.data;
     const entry = this.progress.get(playerId)!;
     const now = Date.now();
     if (now >= this.endsAt) {

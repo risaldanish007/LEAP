@@ -17,6 +17,7 @@ import {
   type RoomChangeGamePayload,
   type DomainId,
   type GameEnd,
+  type GameProgressRequest,
   type MatchEndReason,
   type RoomCreatePayload,
   type RoomPlayer,
@@ -732,9 +733,9 @@ export class RoomManager {
     return this.toRoomState(room);
   }
 
-  gameProgress(userId: string, payload: unknown, matchId?: string): void {
+  gameProgress(userId: string, payload: GameProgressRequest): void {
     const room = this.getManagedRoomForUser(userId);
-    if (!room || (matchId && matchId !== room.matchId)) return;
+    if (!room || payload.matchId !== room.matchId) return;
     const member = room.players.find((player) => player.userId === userId);
     if (!member || member.forfeited)
       throw new RoomManagerError(

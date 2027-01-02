@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { RoomState } from "@leap/shared";
@@ -46,6 +47,7 @@ vi.mock("./lib/supabase.js", () => ({
 
 class FakeSocket {
   connected = false;
+  emit = vi.fn();
   auth: Record<string, string> = {};
   private listeners = new Map<string, Set<(...args: unknown[]) => void>>();
   constructor(public snapshot: RoomState | null) {}
@@ -112,6 +114,7 @@ class FakeSocket {
 }
 
 const userId = "10000000-0000-4000-8000-000000000001";
+const matchId = "30000000-0000-4000-8000-000000000001";
 
 function room(
   code = "ABC234",
@@ -119,6 +122,7 @@ function room(
 ): RoomState {
   return {
     roomId: `room-${code}`,
+    matchId: status === "lobby" ? undefined : matchId,
     version: 1,
     code,
     hostId: userId,
@@ -199,6 +203,23 @@ async function expectPath(path: string): Promise<void> {
   await waitFor(() => expect(window.location.pathname).toBe(path));
 }
 
+async function openRemoveDialog() {
+  const lobby = roomWithGuest(2);
+  const socket = openAt("/room/ABC234", lobby);
+  const trigger = await screen.findByRole("button", {
+    name: "Remove GuestPlayer",
+  });
+  const dialog = document.querySelector<HTMLDialogElement>(
+    ".lobby-remove-dialog",
+  )!;
+  // jsdom doesn't implement the browser's modal dialog methods.
+  dialog.showModal = () => dialog.setAttribute("open", "");
+  dialog.close = () => dialog.removeAttribute("open");
+  const action = vi.spyOn(socket, "emitWithAck");
+  fireEvent.click(trigger);
+  return { socket, action, trigger, dialog, guest: lobby.players[1]! };
+}
+
 beforeEach(() => {
   window.sessionStorage.clear();
   authState.current = null;
@@ -270,9 +291,150 @@ describe("rendered room navigation", () => {
     expect(document.body.textContent).not.toContain("PublicPlayer");
   });
 
+  it("does not hydrate a new match from untagged progress arriving before room sync", async () => {
+    const current = room("ABC234", "playing");
+    const socket = openAt("/room/ABC234/game", current);
+    act(() => {
+      socket.emitFromServer(SOCKET_EVENTS.gameProgress, {
+        players: [{ userId, correctChars: 8, wpm: 3.2 }],
+        leaderId: userId,
+      });
+    });
+    await screen.findByRole("region", { name: "Type Battle arena" });
+    act(() =>
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameText,
+        {
+          startIndex: 0,
+          text: "new stream ",
+        },
+        current.matchId,
+      ),
+    );
+    expect(document.querySelector(".is-current")?.textContent).toBe("n");
+    expect(
+      document.querySelector(".type-battle-stat strong")?.textContent,
+    ).toBe("0");
+  });
+
+  it("resets the three-line stream and pending input while staying on the game route", async () => {
+    const first = room("ABC234", "playing");
+    const socket = openAt("/room/ABC234/game", first);
+    await screen.findByRole("region", { name: "Type Battle arena" });
+    vi.useFakeTimers();
+    // jsdom has no layout. Model three lines, four characters per line.
+    const rects = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        if (this.matches(".type-battle-stream"))
+          return new DOMRect(0, 0, 100, 60);
+        const chars = Array.from(
+          document.querySelectorAll(".type-battle-character"),
+        );
+        return new DOMRect(0, Math.floor(chars.indexOf(this) / 4) * 20, 10, 20);
+      });
+    const progress = {
+      players: [{ userId, correctChars: 8, wpm: 3.2 }],
+      leaderId: userId,
+    };
+    const oldText = { startIndex: 0, text: "old old old " };
+    const end = { xpSaved: false, results: [] };
+    const lines = () =>
+      document.querySelector<HTMLElement>(".type-battle-lines")!;
+    const stats = () =>
+      Array.from(
+        document.querySelectorAll(".type-battle-stat strong"),
+        (node) => node.textContent,
+      );
+    try {
+      act(() => {
+        socket.emitFromServer(SOCKET_EVENTS.gameText, oldText, matchId);
+        socket.emitFromServer(SOCKET_EVENTS.gameProgress, progress, matchId);
+      });
+      expect(lines().style.transform).toBe("translateY(-20px)");
+      fireEvent.keyDown(lines(), { key: "o" });
+      fireEvent.keyDown(lines(), { key: "x" });
+      expect(stats()[1]).toBe("90%");
+      // Leave a progress timeout and wrong-key flash pending at completion.
+      act(() => {
+        socket.emitFromServer(SOCKET_EVENTS.roomState, {
+          ...first,
+          status: "results",
+          version: 2,
+        });
+        socket.emitFromServer(SOCKET_EVENTS.gameEnd, end, matchId);
+        socket.emitFromServer(SOCKET_EVENTS.roomState, {
+          ...first,
+          status: "lobby",
+          version: 3,
+        });
+      });
+      expect(screen.getByRole("heading", { name: "Results" })).toBeTruthy();
+      const second = {
+        ...first,
+        matchId: "30000000-0000-4000-8000-000000000002",
+        version: 5,
+      };
+      const startsAt = Date.now() + 3000;
+      act(() => {
+        socket.emitFromServer(SOCKET_EVENTS.roomState, {
+          ...second,
+          status: "countdown",
+          version: 4,
+        });
+        socket.emitFromServer(
+          SOCKET_EVENTS.gameCountdown,
+          { startsAt, serverNow: Date.now(), durationSeconds: 30 },
+          second.matchId,
+        );
+      });
+      expect(stats()).toEqual(["0", "100%", "3"]);
+      act(() => vi.advanceTimersByTime(3000));
+      act(() => {
+        socket.emitFromServer(SOCKET_EVENTS.roomState, second);
+        socket.emitFromServer(
+          SOCKET_EVENTS.gameText,
+          { startIndex: 0, text: "new new new " },
+          second.matchId,
+        );
+        socket.emitFromServer(SOCKET_EVENTS.gameText, oldText, matchId);
+        socket.emitFromServer(
+          SOCKET_EVENTS.gameText,
+          { startIndex: oldText.text.length, text: "stale chunk " },
+          matchId,
+        );
+        socket.emitFromServer(SOCKET_EVENTS.gameProgress, progress, matchId);
+        socket.emitFromServer(
+          SOCKET_EVENTS.gameCountdown,
+          { startsAt: 0, serverNow: Date.now(), durationSeconds: 30 },
+          matchId,
+        );
+        socket.emitFromServer(SOCKET_EVENTS.gameEnd, end, matchId);
+        socket.emitFromServer(SOCKET_EVENTS.roomState, first);
+      });
+      act(() => vi.advanceTimersByTime(200));
+      expect(stats()).toEqual(["0", "100%", "0:30"]);
+      expect(lines().style.transform).toBe("");
+      expect(lines().textContent).toBe("new new new ");
+      expect(lines().querySelector(".is-current")?.textContent).toBe("n");
+      expect(lines().querySelector(".is-correct, .is-wrong")).toBeNull();
+      expect(socket.emit).not.toHaveBeenCalled();
+      fireEvent.keyDown(lines(), { key: "n" });
+      act(() => vi.advanceTimersByTime(150));
+      expect(socket.emit).toHaveBeenCalledExactlyOnceWith(
+        SOCKET_EVENTS.gameProgress,
+        { matchId: second.matchId, correctChars: 1 },
+      );
+    } finally {
+      rects.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("updates the Type Battle leader name and leaves ties blank", async () => {
     const socket = openAt("/room/ABC234/game", {
       ...roomWithGuest(1),
+      matchId,
       status: "playing",
     });
 
@@ -280,17 +442,21 @@ describe("rendered room navigation", () => {
       await screen.findByRole("region", { name: "Type Battle arena" }),
     ).toBeTruthy();
     act(() => {
-      socket.emitFromServer(SOCKET_EVENTS.gameProgress, {
-        players: [
-          { userId, correctChars: 5, wpm: 10 },
-          {
-            userId: "20000000-0000-4000-8000-000000000002",
-            correctChars: 3,
-            wpm: 6,
-          },
-        ],
-        leaderId: userId,
-      });
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameProgress,
+        {
+          players: [
+            { userId, correctChars: 5, wpm: 10 },
+            {
+              userId: "20000000-0000-4000-8000-000000000002",
+              correctChars: 3,
+              wpm: 6,
+            },
+          ],
+          leaderId: userId,
+        },
+        matchId,
+      );
     });
 
     expect(
@@ -298,17 +464,21 @@ describe("rendered room navigation", () => {
     ).toBe("Leader ArenaPlayer");
 
     act(() => {
-      socket.emitFromServer(SOCKET_EVENTS.gameProgress, {
-        players: [
-          { userId, correctChars: 6, wpm: 12 },
-          {
-            userId: "20000000-0000-4000-8000-000000000002",
-            correctChars: 8,
-            wpm: 16,
-          },
-        ],
-        leaderId: "20000000-0000-4000-8000-000000000002",
-      });
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameProgress,
+        {
+          players: [
+            { userId, correctChars: 6, wpm: 12 },
+            {
+              userId: "20000000-0000-4000-8000-000000000002",
+              correctChars: 8,
+              wpm: 16,
+            },
+          ],
+          leaderId: "20000000-0000-4000-8000-000000000002",
+        },
+        matchId,
+      );
     });
 
     expect(
@@ -316,17 +486,21 @@ describe("rendered room navigation", () => {
     ).toBe("Leader GuestPlayer");
 
     act(() => {
-      socket.emitFromServer(SOCKET_EVENTS.gameProgress, {
-        players: [
-          { userId, correctChars: 8, wpm: 16 },
-          {
-            userId: "20000000-0000-4000-8000-000000000002",
-            correctChars: 8,
-            wpm: 16,
-          },
-        ],
-        leaderId: userId,
-      });
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameProgress,
+        {
+          players: [
+            { userId, correctChars: 8, wpm: 16 },
+            {
+              userId: "20000000-0000-4000-8000-000000000002",
+              correctChars: 8,
+              wpm: 16,
+            },
+          ],
+          leaderId: userId,
+        },
+        matchId,
+      );
     });
 
     expect(
@@ -336,11 +510,16 @@ describe("rendered room navigation", () => {
 
   it("focuses the Type Battle typing area when the server stream is ready", async () => {
     const socket = openAt("/room/ABC234/game", room("ABC234", "playing"));
+    await screen.findByRole("region", { name: "Type Battle arena" });
     act(() => {
-      socket.emitFromServer(SOCKET_EVENTS.gameText, {
-        startIndex: 0,
-        text: "actual stream ",
-      });
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameText,
+        {
+          startIndex: 0,
+          text: "actual stream ",
+        },
+        matchId,
+      );
     });
 
     const typingArea = await screen.findByLabelText(
@@ -358,13 +537,18 @@ describe("rendered room navigation", () => {
 
   it("keeps the Type Battle countdown overlay until the server stream is ready", async () => {
     const socket = openAt("/room/ABC234/game", room("ABC234", "countdown"));
+    await screen.findByRole("region", { name: "Type Battle arena" });
     const countdownStart = Date.now() + 3000;
     act(() => {
-      socket.emitFromServer(SOCKET_EVENTS.gameCountdown, {
-        startsAt: countdownStart,
-        serverNow: Date.now(),
-        durationSeconds: 30,
-      });
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameCountdown,
+        {
+          startsAt: countdownStart,
+          serverNow: Date.now(),
+          durationSeconds: 30,
+        },
+        matchId,
+      );
     });
 
     await waitFor(() => {
@@ -377,11 +561,15 @@ describe("rendered room navigation", () => {
     ).not.toBeNull();
 
     act(() => {
-      socket.emitFromServer(SOCKET_EVENTS.gameCountdown, {
-        startsAt: countdownStart,
-        serverNow: countdownStart,
-        durationSeconds: 30,
-      });
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameCountdown,
+        {
+          startsAt: countdownStart,
+          serverNow: countdownStart,
+          durationSeconds: 30,
+        },
+        matchId,
+      );
       socket.emitFromServer(SOCKET_EVENTS.roomState, {
         ...room("ABC234", "playing"),
         version: 2,
@@ -395,22 +583,24 @@ describe("rendered room navigation", () => {
     });
 
     act(() => {
-      socket.emitFromServer(SOCKET_EVENTS.gameText, {
-        startIndex: 0,
-        text: "server stream ",
-      });
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameText,
+        {
+          startIndex: 0,
+          text: "server stream ",
+        },
+        matchId,
+      );
     });
-    await waitFor(
-      () =>
-        expect(
-          document.querySelector(".type-battle-countdown-overlay"),
-        ).toBeNull(),
-      { timeout: 1000 },
-    );
+    await waitFor(() => {
+      expect(
+        document.querySelector(".type-battle-countdown-overlay"),
+      ).toBeNull();
+      expect(document.activeElement?.getAttribute("aria-label")).toContain(
+        "Typing area",
+      );
+    });
     expect(document.body.textContent).not.toContain("START");
-    expect(document.activeElement?.getAttribute("aria-label")).toContain(
-      "Typing area",
-    );
   });
 
   it("restores the typing area without replaying a countdown on reconnect", async () => {
@@ -420,16 +610,25 @@ describe("rendered room navigation", () => {
       String(countdownStart),
     );
     const socket = openAt("/room/ABC234/game", room("ABC234", "playing"));
+    await screen.findByRole("region", { name: "Type Battle arena" });
     act(() => {
-      socket.emitFromServer(SOCKET_EVENTS.gameCountdown, {
-        startsAt: countdownStart,
-        serverNow: Date.now(),
-        durationSeconds: 30,
-      });
-      socket.emitFromServer(SOCKET_EVENTS.gameText, {
-        startIndex: 0,
-        text: "resumed stream ",
-      });
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameCountdown,
+        {
+          startsAt: countdownStart,
+          serverNow: Date.now(),
+          durationSeconds: 30,
+        },
+        matchId,
+      );
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameText,
+        {
+          startIndex: 0,
+          text: "resumed stream ",
+        },
+        matchId,
+      );
     });
 
     await waitFor(() => {
@@ -582,6 +781,76 @@ describe("rendered room navigation", () => {
     ).toBeTruthy();
   });
 
+  it("names the selected player and allows Cancel or native Escape without kicking", async () => {
+    const { action, trigger, dialog } = await openRemoveDialog();
+    expect(
+      screen.getByRole("dialog", {
+        name: "Remove player?",
+        description: /GuestPlayer/,
+      }),
+    ).toBe(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog.open).toBe(false);
+
+    fireEvent.click(trigger);
+    expect(dialog.open).toBe(true);
+    // Escape fires a cancel event. The browser closes the dialog unless prevented.
+    expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(
+      true,
+    );
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it("sends one kick and waits for the acknowledged roster before removing the player", async () => {
+    const { action, trigger, dialog, guest } = await openRemoveDialog();
+    let acknowledge!: (result: unknown) => void;
+    action.mockReturnValueOnce(
+      new Promise((resolve) => {
+        acknowledge = resolve;
+      }),
+    );
+    const remove = within(dialog).getByRole("button", { name: "Remove" });
+    fireEvent.click(remove);
+    fireEvent.click(remove);
+    fireEvent.click(trigger);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(action).toHaveBeenCalledWith(SOCKET_EVENTS.roomKick, {
+      userId: guest.userId,
+    });
+    expect(dialog.open).toBe(false);
+    expect(trigger.matches(":disabled")).toBe(true);
+    expect(screen.getByText("Removing...")).toBeTruthy();
+
+    await act(async () => {
+      acknowledge({ ok: true, snapshot: { ...room(), version: 3 } });
+    });
+    expect(screen.queryByText(guest.username)).toBeNull();
+  });
+
+  it("keeps the player and allows retry after a kick error", async () => {
+    const { action, trigger, dialog } = await openRemoveDialog();
+    action.mockResolvedValueOnce({
+      ok: false,
+      code: "NOT_HOST",
+      message: "Only the host can remove players.",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Only the host can remove players.",
+    );
+    fireEvent.click(trigger);
+    expect(dialog.open).toBe(true);
+  });
+
+  it("dismisses the confirmation if the player leaves before confirmation", async () => {
+    const { socket, action, dialog } = await openRemoveDialog();
+    act(() => {
+      socket.emitFromServer(SOCKET_EVENTS.roomState, { ...room(), version: 3 });
+    });
+    expect(dialog.isConnected).toBe(false);
+    expect(action).not.toHaveBeenCalled();
+  });
+
   it("limits the host selector by room capacity and sends no quiz duration", async () => {
     const socket = openAt("/room/ABC234", { ...roomWithGuest(2), size: 4 });
     const button = await screen.findByRole("button", { name: "Change Game" });
@@ -672,10 +941,14 @@ describe("rendered room navigation", () => {
     ).toBeTruthy();
 
     act(() => {
-      socket.emitFromServer(SOCKET_EVENTS.gameEnd, {
-        xpSaved: false,
-        results: [],
-      });
+      socket.emitFromServer(
+        SOCKET_EVENTS.gameEnd,
+        {
+          xpSaved: false,
+          results: [],
+        },
+        matchId,
+      );
       socket.emitFromServer(SOCKET_EVENTS.roomState, {
         ...room("ABC234", "results"),
         version: 2,

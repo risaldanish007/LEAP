@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ROOM_CODE_ALPHABET, type RoomCreatePayload } from "@leap/shared";
 import {
   RoomManager,
+  RoomManagerError,
   assertRoomInvariants,
   type RoomIdentity,
 } from "./RoomManager.js";
@@ -31,19 +32,21 @@ function seededRandom(seed: number): () => number {
 }
 
 describe("RoomManager lifecycle stress", () => {
-  it("[J-05] preserves versions and clears resources after 300 sequences of 200 random operations", () => {
-    vi.useFakeTimers();
-    const infoLog = vi.spyOn(console, "info").mockImplementation(() => {});
-    const initialSeed = 0x51a7e;
-    const random = seededRandom(initialSeed);
-    const users = Array.from({ length: 8 }, (_, index) =>
-      makeIdentity(index + 1),
-    );
-    let nextSocket = 1;
-    let nextCode = 1;
+  // Each sequence owns its seed and fake clock so failures can be replayed alone.
+  const seeds = Array.from({ length: 300 }, (_, index) => 0x51a7e + index);
+  it.each(seeds)(
+    "[J-05] preserves versions and clears resources after 200 operations (seed %i)",
+    (initialSeed) => {
+      vi.useFakeTimers();
+      const infoLog = vi.spyOn(console, "info").mockImplementation(() => {});
+      const random = seededRandom(initialSeed);
+      const users = Array.from({ length: 8 }, (_, index) =>
+        makeIdentity(index + 1),
+      );
+      let nextSocket = 1;
+      let nextCode = 1;
 
-    try {
-      for (let sequence = 0; sequence < 300; sequence += 1) {
+      try {
         const manager = new RoomManager({
           generateCode: () => {
             let value = nextCode++;
@@ -134,15 +137,16 @@ describe("RoomManager lifecycle stress", () => {
                 manager.cleanupIdleRooms();
                 break;
             }
-          } catch {
-            // Invalid actions are part of the generated traffic; invariants still must hold.
+          } catch (error) {
+            // Invalid room actions are expected. Never swallow invariant failures.
+            if (!(error instanceof RoomManagerError)) throw error;
           }
 
           try {
             assertRoomInvariants(manager);
           } catch (error) {
             throw new Error(
-              `Invariant failed at seed ${initialSeed}, sequence ${sequence}, operation ${operation}: ${String(error)}`,
+              `Invariant failed at seed ${initialSeed}, operation ${operation}: ${String(error)}`,
             );
           }
         }
@@ -160,14 +164,11 @@ describe("RoomManager lifecycle stress", () => {
           timers: 0,
           banSets: 0,
         });
+      } finally {
         vi.clearAllTimers();
+        vi.useRealTimers();
+        infoLog.mockRestore();
       }
-    } finally {
-      vi.clearAllTimers();
-      vi.useRealTimers();
-      infoLog.mockRestore();
-    }
-
-    expect(true).toBe(true);
-  }, 10_000);
+    },
+  );
 });

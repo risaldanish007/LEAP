@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { io as createClient, type Socket } from "socket.io-client";
 import {
   SOCKET_EVENTS,
@@ -285,6 +285,138 @@ describe("Socket.IO room lifecycle integration", () => {
   const clients: Socket[] = [];
   let handle: SocketServerHandle | undefined;
   let httpServer: ReturnType<typeof createServer> | undefined;
+
+  it("keeps the legacy seat and accepts tagged progress after a tab refresh", async () => {
+    const users = [identity(803), identity(804)];
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const manager = new RoomManager({
+        gameFactory: (_, events) => new TypeBattleGame(events, 1),
+      });
+      const harness = await createSocketHarness(manager, users);
+      httpServer = harness.httpServer;
+      handle = harness.handle;
+      const host = await connectClient(harness.url, users[0]);
+      const legacy = await connectClient(harness.url, users[1]);
+      clients.push(host, legacy);
+      const code = await createRoom(host, {
+        mode: "type-battle",
+        size: 2,
+        timerSeconds: 30,
+      });
+      await joinAcknowledgement(legacy, code);
+      const started = await roomStateActionAcknowledgement(
+        host,
+        SOCKET_EVENTS.roomStart,
+        {},
+      );
+      if (!started.ok) throw new Error(started.message);
+      const { matchId } = started.snapshot;
+      vi.advanceTimersByTime(5_000);
+      // The Change Game release sent the ID from the room snapshot.
+      host.emit(SOCKET_EVENTS.gameProgress, { matchId, correctChars: 15 });
+      await syncAcknowledgement(host);
+      const rejected = waitForEvent(legacy, SOCKET_EVENTS.error);
+      legacy.emit(SOCKET_EVENTS.gameProgress, { correctChars: 40 });
+      expect(await rejected).toMatchObject({
+        code: "INVALID",
+        message: expect.stringContaining("Refresh"),
+      });
+      expect(legacy.connected).toBe(true);
+      expect(manager.getGameView(users[1].userId)?.progress).toMatchObject({
+        players: [{ correctChars: 15 }, { correctChars: 0 }],
+      });
+      const disconnected = waitForEvent(
+        host,
+        SOCKET_EVENTS.roomState,
+        (state) => isRoomState(state) && state.players[1]?.connected === false,
+      );
+      legacy.disconnect();
+      await disconnected;
+      const refreshed = await connectClient(harness.url, users[1]);
+      clients.push(refreshed);
+      const sync = await syncAcknowledgement(refreshed);
+      if (!sync.ok || !sync.snapshot) throw new Error("Missing restored seat");
+      expect(sync.snapshot).toMatchObject({ code, status: "playing", matchId });
+      refreshed.emit(SOCKET_EVENTS.gameProgress, {
+        matchId: sync.snapshot.matchId,
+        correctChars: 5,
+      });
+      await syncAcknowledgement(refreshed);
+      await vi.advanceTimersByTimeAsync(28_000);
+      expect(manager.getGameEndForUser(users[1].userId)?.results).toMatchObject(
+        [
+          { userId: users[0].userId, score: 15, wpm: 6 },
+          { userId: users[1].userId, score: 5, wpm: 2 },
+        ],
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("isolates delayed typing packets across an immediate rematch over Socket.IO", async () => {
+    const users = [identity(801), identity(802)];
+    // Keep network timeouts real while stepping the room's clock and tick loop.
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const manager = new RoomManager({
+        gameFactory: (_, events) => new TypeBattleGame(events, 1),
+      });
+      const harness = await createSocketHarness(manager, users);
+      httpServer = harness.httpServer;
+      handle = harness.handle;
+      const host = await connectClient(harness.url, users[0]);
+      const guest = await connectClient(harness.url, users[1]);
+      clients.push(host, guest);
+      const code = await createRoom(host, {
+        mode: "type-battle",
+        size: 2,
+        timerSeconds: 30,
+      });
+      await joinAcknowledgement(guest, code);
+      const first = manager.start(users[0].userId);
+      vi.advanceTimersByTime(11_000);
+      const previous = { correctChars: 180, matchId: first.matchId };
+      host.emit(SOCKET_EVENTS.gameProgress, previous);
+      await syncAcknowledgement(host);
+      await vi.advanceTimersByTimeAsync(22_000);
+      expect(
+        manager.getGameEndForUser(users[0].userId)?.results[0],
+      ).toMatchObject({
+        score: 180,
+        wpm: 72,
+      });
+
+      manager.rematch(users[0].userId, first.matchId);
+      const second = manager.start(users[0].userId);
+      vi.advanceTimersByTime(11_000);
+      const errors: unknown[] = [];
+      host.on(SOCKET_EVENTS.error, (error) => errors.push(error));
+      host.emit(SOCKET_EVENTS.gameProgress, {
+        correctChars: 10,
+        matchId: second.matchId,
+      });
+      host.emit(SOCKET_EVENTS.gameProgress, previous);
+      // Legacy clients sent only the accumulated character count.
+      host.emit(SOCKET_EVENTS.gameProgress, {
+        correctChars: previous.correctChars,
+      });
+      await syncAcknowledgement(host);
+      await vi.advanceTimersByTimeAsync(22_000);
+      expect(
+        manager.getGameEndForUser(users[0].userId)?.results[0],
+      ).toMatchObject({
+        score: 10,
+        wpm: 4,
+      });
+      expect(errors).toContainEqual(
+        expect.objectContaining({ code: "INVALID" }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("broadcasts host settings and serializes competing change/start requests", async () => {
     const users = [identity(701), identity(702)];
@@ -1814,7 +1946,10 @@ describe("Socket.IO room lifecycle integration", () => {
     expect(syncResponses.some((result) => !result.ok)).toBe(true);
 
     for (let request = 0; request < 10; request += 1) {
-      socket.emit(SOCKET_EVENTS.gameProgress, { correctChars: request });
+      socket.emit(SOCKET_EVENTS.gameProgress, {
+        matchId: "10000000-0000-4000-8000-000000000001",
+        correctChars: request,
+      });
     }
     for (let request = 0; request < 10; request += 1)
       socket.emit(SOCKET_EVENTS.gameAnswer, { text: `answer-${request}` });

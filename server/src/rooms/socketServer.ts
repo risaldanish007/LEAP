@@ -376,7 +376,7 @@ export function createSocketServer(
       );
       if (parsed)
         runRoomAction(socket, () =>
-          roomManager.gameProgress(identity.userId, parsed, parsed.matchId),
+          roomManager.gameProgress(identity.userId, parsed),
         );
     });
 

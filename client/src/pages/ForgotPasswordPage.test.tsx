@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -7,6 +7,20 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { App } from "../App.js";
+import { supabase } from "../lib/supabase.js";
+
+// Install the fake transport before the real SDK initializes. Load the app once.
+const request = vi.hoisted(() => {
+  vi.stubEnv("VITE_SUPABASE_URL", "https://project.example.test");
+  vi.stubEnv("VITE_SUPABASE_ANON_KEY", "fixture");
+  vi.stubGlobal("scrollTo", vi.fn());
+  const fetch =
+    vi.fn<(url: string, options?: RequestInit) => Promise<Response>>();
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+});
+vi.mock("lottie-react", () => ({ LottieLight: () => null }));
 
 const email = "player@example.test";
 const oldPassword = "WinterArena91";
@@ -25,17 +39,14 @@ let consumed: boolean;
 let sendStatus: number;
 let logoutStatus: number;
 
-beforeEach(async () => {
+beforeEach(() => {
   requests = [];
   password = oldPassword;
   consumed = false;
   sendStatus = 200;
   logoutStatus = 204;
-  vi.stubEnv("VITE_SUPABASE_URL", "https://project.example.test");
-  vi.stubEnv("VITE_SUPABASE_ANON_KEY", "fixture");
-  vi.stubGlobal("scrollTo", vi.fn());
   // Exercise the real SDK, auth provider and route guards without delivering mail.
-  vi.stubGlobal("fetch", async (url: string, options: RequestInit = {}) => {
+  request.mockImplementation(async (url, options = {}) => {
     const path = new URL(url).pathname;
     requests.push(path);
     const body = JSON.parse(String(options.body ?? "{}"));
@@ -83,23 +94,25 @@ beforeEach(async () => {
     if (path === "/api/me") return Response.json(null);
     return fail(400, "unexpected_request");
   });
-  await import("../App.js");
 });
 
 afterEach(async () => {
   cleanup();
-  const { supabase } = await import("../lib/supabase.js");
-  await supabase.auth.dispose();
+  if ((await supabase.auth.getSession()).data.session)
+    await supabase.auth.signOut({ scope: "local" });
+  request.mockReset();
   localStorage.clear();
   sessionStorage.clear();
+});
+
+afterAll(async () => {
+  await supabase.auth.dispose();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
-  vi.resetModules();
 });
 
 async function open(path = "/forgot-password") {
   window.history.replaceState({}, "", path);
-  const { App } = await import("../App.js");
   render(<App />);
   await screen.findByLabelText("Email address");
 }
@@ -107,7 +120,7 @@ function fill(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 function click(name: string) {
-  fireEvent.click(screen.getByRole("button", { name }));
+  fireEvent.click(screen.getByText(name, { selector: "button[type=submit]" }));
 }
 async function send() {
   fill("Email address", email.toUpperCase());
@@ -130,7 +143,9 @@ it("isolates recovery, enforces password rules, signs out and accepts only the u
   fill("New password", "password1");
   fill("Confirm password", "password1");
   click("UPDATE PASSWORD");
-  await screen.findByRole("status");
+  await screen.findByText(/a letter and a number/, {
+    selector: '[role="status"]',
+  });
   expect(password).toBe(oldPassword);
   fill("New password", newPassword);
   click("UPDATE PASSWORD");

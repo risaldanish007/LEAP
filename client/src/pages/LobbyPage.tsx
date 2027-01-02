@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   Clock,
@@ -383,20 +383,12 @@ export function LobbyPage() {
                     {isHost &&
                       activeRoom.status === "lobby" &&
                       !player.isHost && (
-                        <button
-                          aria-label={`Remove ${player.username}`}
-                          className="lobby-remove-button"
+                        <RemovePlayerButton
+                          username={player.username}
                           disabled={kickingUserId !== null}
-                          onClick={() => {
-                            if (
-                              !window.confirm(
-                                `Remove ${player.username} from this room?`,
-                              ) ||
-                              !socket ||
-                              kickingUserId
-                            ) {
-                              return;
-                            }
+                          removing={kickingUserId === player.userId}
+                          onRemove={() => {
+                            if (!socket || kickingUserId) return;
                             setActionError("");
                             setKickingUserId(player.userId);
                             void runRoomAction(
@@ -432,18 +424,7 @@ export function LobbyPage() {
                               }
                             });
                           }}
-                          title={`Remove ${player.username}`}
-                          type="button"
-                        >
-                          {kickingUserId === player.userId ? (
-                            "Removing..."
-                          ) : (
-                            <>
-                              <UserX aria-hidden="true" size={14} />
-                              Remove
-                            </>
-                          )}
-                        </button>
+                        />
                       )}
                   </div>
                 </li>
@@ -513,6 +494,81 @@ export function LobbyPage() {
         </section>
       </div>
     </main>
+  );
+}
+
+function RemovePlayerButton({
+  username,
+  disabled,
+  removing,
+  onRemove,
+}: {
+  username: string;
+  disabled: boolean;
+  removing: boolean;
+  onRemove: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const id = useId();
+
+  return (
+    <>
+      <button
+        aria-label={`Remove ${username}`}
+        aria-haspopup="dialog"
+        className="lobby-remove-button"
+        disabled={disabled}
+        onClick={() => dialog.current?.showModal()}
+        title={`Remove ${username}`}
+        type="button"
+      >
+        {removing ? (
+          "Removing..."
+        ) : (
+          <>
+            <UserX aria-hidden="true" size={14} />
+            Remove
+          </>
+        )}
+      </button>
+      <dialog
+        ref={dialog}
+        aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-message`}
+        className="lobby-remove-dialog fixed inset-0 m-auto w-[min(24rem,90vw)] rounded-2xl border border-white/10 bg-[#101012] p-6 text-left text-zinc-100 shadow-2xl"
+      >
+        <h2 id={`${id}-title`} className="text-xl font-semibold">
+          Remove player?
+        </h2>
+        <p
+          id={`${id}-message`}
+          className="mt-2 text-sm leading-relaxed text-zinc-300"
+        >
+          If you remove {username}, they won’t be able to rejoin this room.
+        </p>
+        <div className="mt-6 flex justify-end gap-3 text-sm font-medium">
+          <button
+            type="button"
+            className="rounded-lg px-4 py-2 text-zinc-300 transition-colors hover:bg-white/5 hover:text-white"
+            onClick={() => dialog.current?.close()}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            className="rounded-lg border border-red-400/25 bg-red-400/10 px-4 py-2 text-red-300 transition-colors hover:bg-red-400/20"
+            onClick={() => {
+              if (!dialog.current?.open) return;
+              dialog.current.close();
+              onRemove();
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      </dialog>
+    </>
   );
 }
 

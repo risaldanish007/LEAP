@@ -1,0 +1,135 @@
+.onboarding-page {
+  display: grid;
+  min-height: 100vh;
+  min-height: 100svh;
+  place-items: center;
+  padding: 1.25rem;
+  background: #000;
+}
+
+.onboarding-form {
+  display: grid;
+  width: min(100%, 36rem);
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(1rem, 3.5svh, 2rem);
+  overflow-wrap: anywhere;
+}
+
+.onboarding-form h1 {
+  margin-top: clamp(0.5rem, 1.8svh, 1.25rem);
+  color: #f4f4f5;
+  font-family: "Lexend Deca", "Sora", sans-serif;
+  font-size: clamp(1.65rem, 5vw, 2.25rem);
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+}
+
+.onboarding-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 0.75rem;
+}
+
+.onboarding-label span {
+  color: #96969f;
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.onboarding-form .auth-input:hover:not(:focus) {
+  border-color: #52525b;
+}
+
+.onboarding-domains legend {
+  margin-bottom: 0.55rem;
+  color: #d4d4d4;
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+/* Keep the shared picker compact here without changing the Profile editor. */
+.onboarding-domains > div {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.625rem;
+}
+
+.onboarding-domains button {
+  display: flex;
+  min-height: clamp(2.75rem, 6.5svh, 3.375rem);
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-color: #29292e;
+  border-radius: 0.65rem;
+  padding: 0.625rem 0.875rem;
+  background: #0a0a0c;
+  color: #c4c4cc;
+  box-shadow: none;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+.onboarding-domains button span:first-child {
+  color: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.onboarding-domains button span + span {
+  display: none;
+}
+
+.onboarding-domains button::after {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+  border: 1px solid #52525b;
+  border-radius: 50%;
+  content: "";
+}
+
+.onboarding-domains button:hover {
+  border-color: #52525b;
+  background: #141416;
+  color: #fff;
+}
+
+.onboarding-domains button:focus-visible {
+  outline-color: #bef264;
+}
+
+.onboarding-domains button[aria-pressed="true"] {
+  border-color: #bef264;
+  background: #12190a;
+  color: #bef264;
+}
+
+.onboarding-domains button[aria-pressed="true"]::after {
+  border-color: currentColor;
+  background: currentColor;
+  box-shadow: inset 0 0 0 3px #12190a;
+}
+
+@media (max-width: 34rem) {
+  .onboarding-domains > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .onboarding-domains button {
+    padding-inline: 0.625rem;
+  }
+
+  .onboarding-domains button:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+html[data-reduce-motion] .onboarding-form :is(button, input) {
+  transition: none;
+}

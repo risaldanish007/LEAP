@@ -126,7 +126,11 @@ export const roomRematchSchema = z
 export const gameProgressRequestSchema = z
   .object({
     correctChars: z.number().int().min(0),
-    matchId: z.string().uuid().optional(),
+    matchId: z
+      .string({
+        error: "Type Battle requires a match ID. Refresh this tab to continue.",
+      })
+      .uuid(),
   })
   .strict();
 export const gameCountdownSchema = z

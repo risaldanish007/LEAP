@@ -24,6 +24,12 @@ Browser (React, hosted on Vercel)
 - Keep a local fallback demo in case hosting fails.
 - Environment variables are documented in `.env.example` files. Service-role keys exist only in the server's environment.
 
+### Type Battle rollout
+
+The Change Game client already sends the server's match ID on typing updates. Older tabs that send only a character count need a refresh. The server cannot distinguish an untagged update from a previous game's progress. It rejects the packet with an `INVALID` error and a refresh instruction, leaving the seat and accepted progress intact. Some older game screens do not display this error.
+
+Publish the match-ID-capable client first against the Change Game server, which already includes IDs in snapshots and game events. Ask players with older tabs to refresh before playing. Allow active games to finish before replacing the server. A server restart loses in-memory rooms. When reconnecting to a still-running server, a refreshed client can reclaim its seat within the 30-second grace period and restore accepted progress.
+
 ## 3. Match flow
 
 1. Host emits `room:create` with mode, size, and options. Every room action receives a structured acknowledgement; successful create returns the exact code and snapshot.

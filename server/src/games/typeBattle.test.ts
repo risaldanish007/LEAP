@@ -43,9 +43,30 @@ function setup(timerSeconds: 30 | 60 | 120 = 30, seed = 123) {
   return { game, roomEvents, playerEvents, statuses, ended, startAt };
 }
 
+function sendProgress(
+  game: TypeBattleGame,
+  player: GamePlayer,
+  correctChars: number,
+) {
+  game.onPlayerEvent(player.userId, { matchId: game.matchId, correctChars });
+}
+
 afterEach(() => vi.useRealTimers());
 
 describe("TypeBattleGame", () => {
+  it("rejects untagged and previous-match input at the game boundary", () => {
+    vi.useFakeTimers();
+    const previous = setup().game;
+    const { game } = setup();
+    vi.advanceTimersByTime(5000);
+    game.onPlayerEvent(players[0].userId, { correctChars: 60 });
+    game.onPlayerEvent(players[0].userId, {
+      matchId: previous.matchId,
+      correctChars: 70,
+    });
+    expect(game.getResults()[0]).toMatchObject({ score: 0, wpm: 0 });
+  });
+
   it("generates the same stream for a seed and different streams for different seeds", () => {
     vi.useFakeTimers();
     const first = setup(30, 123).playerEvents[0].payload.text;
@@ -63,9 +84,7 @@ describe("TypeBattleGame", () => {
     expect(playerEvents[0].payload.text.trim().split(" ")).toHaveLength(40);
     const firstChunkLength = playerEvents[0].payload.text.length;
     vi.advanceTimersByTime(10_000);
-    game.onPlayerEvent(players[0].userId, {
-      correctChars: firstChunkLength - 50,
-    });
+    sendProgress(game, players[0], firstChunkLength - 50);
     expect(playerEvents).toHaveLength(3);
     expect(playerEvents[2].payload.startIndex).toBe(firstChunkLength);
   });
@@ -75,13 +94,13 @@ describe("TypeBattleGame", () => {
     const { game, startAt, playerEvents } = setup();
     const sentLength = playerEvents[0].payload.text.length;
     vi.setSystemTime(startAt + 1000);
-    game.onPlayerEvent(players[0].userId, { correctChars: 25 });
-    game.onPlayerEvent(players[0].userId, { correctChars: 10 });
-    game.onPlayerEvent(players[0].userId, { correctChars: 31 });
+    sendProgress(game, players[0], 25);
+    sendProgress(game, players[0], 10);
+    sendProgress(game, players[0], 31);
     expect(game.getResults()[0].score).toBe(25);
 
     vi.setSystemTime(startAt + 20_000);
-    game.onPlayerEvent(players[0].userId, { correctChars: sentLength + 1 });
+    sendProgress(game, players[0], sentLength + 1);
     expect(game.getResults()[0].score).toBe(25);
   });
 
@@ -89,9 +108,9 @@ describe("TypeBattleGame", () => {
     vi.useFakeTimers();
     const { game, startAt } = setup(60);
     vi.setSystemTime(startAt + 5000);
-    game.onPlayerEvent(players[0].userId, { correctChars: 50 });
+    sendProgress(game, players[0], 50);
     vi.setSystemTime(startAt + 6000);
-    game.onPlayerEvent(players[1].userId, { correctChars: 40 });
+    sendProgress(game, players[1], 40);
     expect(game.getResults().map((row) => row.userId)).toEqual([
       players[0].userId,
       players[1].userId,
@@ -103,9 +122,9 @@ describe("TypeBattleGame", () => {
     vi.useFakeTimers();
     const { game, startAt } = setup(60);
     vi.setSystemTime(startAt + 5000);
-    game.onPlayerEvent(players[0].userId, { correctChars: 50 });
+    sendProgress(game, players[0], 50);
     vi.setSystemTime(startAt + 6000);
-    game.onPlayerEvent(players[1].userId, { correctChars: 50 });
+    sendProgress(game, players[1], 50);
     expect(game.getResults().map((row) => row.userId)).toEqual([
       players[0].userId,
       players[1].userId,
@@ -116,8 +135,8 @@ describe("TypeBattleGame", () => {
     vi.useFakeTimers();
     const { game, startAt } = setup(60);
     vi.setSystemTime(startAt + 5000);
-    game.onPlayerEvent(players[0].userId, { correctChars: 40 });
-    game.onPlayerEvent(players[1].userId, { correctChars: 50 });
+    sendProgress(game, players[0], 40);
+    sendProgress(game, players[1], 50);
     game.forfeit(players[1].userId);
     expect(game.getResults().map((row) => row.userId)).toEqual([
       players[0].userId,

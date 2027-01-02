@@ -3,6 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import {
   GAME_COUNTDOWN_SECONDS,
+  GAME_PROGRESS_THROTTLE_MS,
   QUIZ_TARGET_SCORE,
   roomJoinSchema,
   SOCKET_EVENTS,
@@ -697,19 +698,28 @@ function TypeBattleView() {
   }, [gameProgress, session?.user.id]);
 
   useEffect(() => {
-    if (pendingProgress.current === null) return;
-    const delay = Math.max(0, 150 - (Date.now() - lastSentAt.current));
+    const matchId = activeRoom?.matchId;
+    if (
+      !matchId ||
+      activeRoom.status !== "playing" ||
+      pendingProgress.current === null
+    )
+      return;
+    const delay = Math.max(
+      0,
+      GAME_PROGRESS_THROTTLE_MS - (Date.now() - lastSentAt.current),
+    );
     const timeout = window.setTimeout(() => {
-      if (!socket || pendingProgress.current === null) return;
+      if (!socket?.connected || pendingProgress.current === null) return;
       socket.emit(SOCKET_EVENTS.gameProgress, {
         correctChars: pendingProgress.current,
-        matchId: activeRoom?.matchId,
+        matchId,
       });
       pendingProgress.current = null;
       lastSentAt.current = Date.now();
     }, delay);
     return () => window.clearTimeout(timeout);
-  }, [typed, socket, activeRoom?.matchId]);
+  }, [typed, socket, activeRoom?.matchId, activeRoom?.status, connected]);
 
   const serverNow = now + clockOffset;
   const startsIn = countdown

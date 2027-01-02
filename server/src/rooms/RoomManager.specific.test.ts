@@ -669,7 +669,10 @@ describe("specific room lifecycle coverage", () => {
     manager.join(state.code, player(2), "socket-2");
     manager.start(host.userId);
     expect(() =>
-      manager.gameProgress(player(99).userId, { correctChars: 1 }),
+      manager.gameProgress(player(99).userId, {
+        matchId: manager.getMatchId(state.code)!,
+        correctChars: 1,
+      }),
     ).not.toThrow();
     expect(manager.getRoom(state.code)?.players).toHaveLength(2);
   });
@@ -683,7 +686,10 @@ describe("specific room lifecycle coverage", () => {
     await vi.advanceTimersByTimeAsync(63_500);
     const results = manager.getGameEndForUser(host.userId);
     expect(() =>
-      manager.gameProgress(host.userId, { correctChars: 50 }),
+      manager.gameProgress(host.userId, {
+        matchId: manager.getMatchId(state.code)!,
+        correctChars: 50,
+      }),
     ).not.toThrow();
     expect(() => manager.gameAnswer(host.userId, { text: "x" })).not.toThrow();
     expect(manager.getGameEndForUser(host.userId)).toEqual(results);
@@ -740,7 +746,11 @@ describe("specific room lifecycle coverage", () => {
       (versionBeforeForfeit ?? 0) + 1,
     );
     expectCode(
-      () => manager.gameProgress(guest.userId, { correctChars: 10 }),
+      () =>
+        manager.gameProgress(guest.userId, {
+          matchId: manager.getMatchId(state.code)!,
+          correctChars: 10,
+        }),
       "NOT_IN_ROOM",
     );
     expect(privatePrompts).toEqual([]);
@@ -838,7 +848,10 @@ describe("specific room lifecycle coverage", () => {
     privateEvents.length = 0;
     manager.leave(guest.userId);
     expect(() =>
-      manager.gameProgress(guest.userId, { correctChars: 5 }),
+      manager.gameProgress(guest.userId, {
+        matchId: manager.getMatchId(state.code)!,
+        correctChars: 5,
+      }),
     ).not.toThrow();
     expect(privateEvents).toEqual([]);
     expect(manager.getRoomForUser(guest.userId)).toBeNull();

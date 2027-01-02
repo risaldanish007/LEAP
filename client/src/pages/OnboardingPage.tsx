@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { ArrowRight } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import {
   DOMAINS,
@@ -9,6 +10,7 @@ import {
 import { DomainPicker } from "../components/DomainPicker.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { apiRequestWithStatus } from "../lib/api.js";
+import "./OnboardingPage.css";
 
 export function OnboardingPage({
   onCreated,
@@ -59,55 +61,55 @@ export function OnboardingPage({
   }
 
   return (
-    <section className="mx-auto max-w-3xl">
-      <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-300">
-        Profile setup
-      </p>
-      <h1 className="mt-3 text-3xl font-bold text-white">
-        Choose your username and domain
-      </h1>
-      <p className="mt-2 text-slate-400">
-        Your domain helps others find people with similar interests. You can
-        change it later.
-      </p>
+    <main className="onboarding-page">
       <form
-        className="mt-8 space-y-8"
+        className="onboarding-form"
         onSubmit={(event) => void handleSubmit(event)}
       >
-        <label className="block max-w-md text-sm font-medium text-slate-300">
-          Username
+        <header className="text-center">
+          <span className="auth-wordmark">LEAP</span>
+          <h1>Create your profile</h1>
+        </header>
+
+        <div className="auth-field">
+          <div className="onboarding-label">
+            <label htmlFor="username">Username</label>
+            <span id="username-hint">3–16 letters, numbers or underscores</span>
+          </div>
           <input
+            id="username"
+            aria-describedby="username-hint"
             autoComplete="username"
-            className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-3 text-white outline-none focus:border-cyan-400"
+            className="auth-input"
             maxLength={16}
             minLength={3}
             onChange={(event) => setUsername(event.target.value)}
+            placeholder="Enter your username"
             required
             value={username}
           />
-          <span className="mt-1 block text-xs text-slate-500">
-            3-16 characters: letters, numbers, and underscores.
-          </span>
-        </label>
-        <div>
-          <h2 className="mb-3 text-sm font-medium text-slate-300">
-            Choose a domain
-          </h2>
-          <DomainPicker value={domain} onChange={setDomain} />
         </div>
+
+        <fieldset className="onboarding-domains">
+          <legend>Choose a domain</legend>
+          <DomainPicker value={domain} onChange={setDomain} />
+        </fieldset>
+
         {message && (
-          <p className="rounded-lg bg-rose-950/70 px-4 py-3 text-sm text-rose-200">
+          <p role="alert" className="auth-message">
             {message}
           </p>
         )}
         <button
-          className="rounded-lg bg-cyan-400 px-6 py-3 font-bold text-slate-950 hover:bg-cyan-300 disabled:opacity-60"
+          className="auth-submit gap-2 uppercase"
+          aria-busy={busy}
           disabled={busy}
           type="submit"
         >
           {busy ? "Saving profile..." : "Continue"}
+          {!busy && <ArrowRight aria-hidden="true" size={16} />}
         </button>
       </form>
-    </section>
+    </main>
   );
 }
