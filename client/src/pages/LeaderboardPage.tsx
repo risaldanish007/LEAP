@@ -8,13 +8,12 @@ import {
 } from "@leap/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import { getLeaderboard } from "../lib/api.js";
+import { LeaderboardCategory, type Category } from "./LeaderboardCategory.js";
 import "./LeaderboardPage.css";
 
 export function LeaderboardPage() {
   const { session } = useAuth();
-  const [category, setCategory] = useState<
-    "overall" | "type-battle" | "cs-quiz" | "math-duel"
-  >("overall");
+  const [category, setCategory] = useState<Category>("overall");
   const [time, setTime] = useState<"all-time" | "12h">("all-time");
   const [now, setNow] = useState(Date.now());
   const requestId = useRef(0);
@@ -104,25 +103,7 @@ export function LeaderboardPage() {
         <header className="leaderboard-heading">
           <div>
             <div className="leaderboard-controls">
-              <label
-                className="leaderboard-sr-only"
-                htmlFor="leaderboard-category"
-              >
-                Category
-              </label>
-              <select
-                id="leaderboard-category"
-                className="leaderboard-select"
-                value={category}
-                onChange={(event) =>
-                  setCategory(event.target.value as typeof category)
-                }
-              >
-                <option value="overall">Overall</option>
-                <option value="type-battle">Type Battle</option>
-                <option value="cs-quiz">CS Quiz</option>
-                <option value="math-duel">Math Duel</option>
-              </select>
+              <LeaderboardCategory value={category} onChange={setCategory} />
               <div className="leaderboard-time-toggle" aria-label="Time filter">
                 <button
                   type="button"

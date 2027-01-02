@@ -145,9 +145,8 @@ describe("LeaderboardPage", () => {
     getLeaderboardMock.mockResolvedValue(response([player], null));
     renderPage();
     await screen.findByRole("link", { name: "FAST_PLAYER" });
-    fireEvent.change(screen.getByLabelText("Category"), {
-      target: { value: "type-battle" },
-    });
+    fireEvent.click(screen.getByRole("combobox", { name: "Category" }));
+    fireEvent.click(screen.getByRole("option", { name: "Type Battle" }));
     await waitFor(() =>
       expect(getLeaderboardMock).toHaveBeenLastCalledWith(
         "leaderboard-test-token",
@@ -164,6 +163,48 @@ describe("LeaderboardPage", () => {
         "12h",
       ),
     );
+  });
+
+  it("previews categories without fetching and dismisses on Escape, outside press or blur", async () => {
+    getLeaderboardMock.mockResolvedValue(response([], null));
+    renderPage();
+    await screen.findByText("Nobody is ranked yet.");
+    const trigger = screen.getByRole("combobox", { name: "Category" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Overall", "Type Battle", "CS Quiz", "Math Duel"]);
+    expect(screen.getByRole("option", { selected: true }).textContent).toBe(
+      "Overall",
+    );
+    fireEvent.keyDown(trigger, { key: "End" });
+    expect(trigger.getAttribute("aria-activedescendant")).toBe(
+      screen.getByRole("option", { name: "Math Duel" }).id,
+    );
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(document.activeElement).toBe(trigger);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.click(trigger);
+    fireEvent.pointerDown(document.body);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trigger);
+    fireEvent.blur(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(getLeaderboardMock).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(trigger, { key: " " });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    await waitFor(() =>
+      expect(getLeaderboardMock).toHaveBeenLastCalledWith(
+        "leaderboard-test-token",
+        "cs-quiz",
+        "all-time",
+      ),
+    );
+    expect(trigger.textContent).toBe("CS Quiz");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("shows the API error and can retry successfully", async () => {
